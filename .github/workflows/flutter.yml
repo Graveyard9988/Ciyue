@@ -81,7 +81,7 @@ jobs:
            sp.run(['adb','logcat','-c'])
            adb('input','tap',x,y)
            time.sleep(.8)
-           amplitude=record(2)
+           amplitude=record(4.5)
            print('VOICE RMS',amplitude,'events',voice(),flush=True)
            print('VOICE sink',sp.check_output(['pactl','list','short','sink-inputs'],text=True))
            print('VOICE android', [l[:150] for l in adb('dumpsys','audio').splitlines() if 'state:started' in l][-5:])
