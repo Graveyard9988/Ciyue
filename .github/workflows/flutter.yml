@@ -47,7 +47,7 @@ jobs:
            print('VOICE screen',[(label(n)[:38],n.get('bounds')) for n in nodes if label(n)][:27],flush=True)
            return {label(n):n for n in nodes if label(n)}
           import os,signal,atexit
-          p=sp.Popen(['./scrcpy-linux-x86_64-v5.1/scrcpy','--no-window','--no-playback','--audio-codec=raw','--record=capture.wav'])
+          p=sp.Popen(['./scrcpy-linux-x86_64-v5.1/scrcpy','--no-video','--no-window','--no-playback','--audio-codec=raw','--record=capture.wav'])
           def stop():
            if p.poll() is None:p.send_signal(signal.SIGINT);p.wait(timeout=8)
           atexit.register(stop)
