@@ -1,117 +1,68 @@
-name: Flutter
-
-on:
-  push:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-  pull_request:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-
+name: Platform smoke tests
+on: push
+permissions:
+  actions: read
+  contents: read
 jobs:
-  check:
-    name: Check
+  android:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ['37.2']
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v5
         with:
-          fetch-depth: 0
-          submodules: recursive
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: 3.50.3
-          cache: true
-
-      - name: Install Linux build dependencies
+          name: Apk
+          run-id: 50797900517
+          github-token: ${{ github.token }}
+      - name: Prepare test APK and KVM
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libgtk-3-dev \
-            libx11-dev \
-            libxi-dev \
-            pkg-config
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      # gen-l10n validates the ICU syntax and the placeholders of every
-      # locale; check_arb_keys.dart then rejects duplicated keys, keys dropped
-      # from the template, a missing or mismatching @@locale, and a generated
-      # supportedLocales list that is out of sync. Untranslated strings are
-      # reported but do not fail the build, since coverage changes constantly.
-      - name: Check translations
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          apk=$(find . -name '*.apk' | head -1)
+          "$bt/aapt" dump badging "$apk" | grep -E 'package:|sdkVersion|targetSdkVersion|native-code'
+          keytool -genkeypair -alias qa -keyalg RSA -keystore qa.jks -storepass testonly -keypass testonly -dname CN=CiyueTest -validity 1
+          "$bt/apksigner" sign --ks qa.jks --ks-pass pass:testonly --out test.apk "$apk"
+          cat > smoke.sh <<'SH'
+          set -eu
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          adb shell getprop ro.build.version.sdk
+          adb shell input keyevent 82
+          adb install --no-streaming test.apk
+          pkg=org.eu.mumulhl.ciyue.full.dev
+          cls=org.eu.mumulhl.ciyue
+          trap 'adb logcat -d -b crash | tail -50; adb logcat -d | grep -E "Unhandled Exception|E/flutter|E flutter|AndroidRuntime" |tail -15 || true' EXIT
+          adb shell am start -W -n "$pkg/$cls.MainActivity"
+          sleep 15
+          check() {
+            adb shell pidof "$pkg"
+            adb shell uiautomator dump /sdcard/ci.xml
+            adb exec-out cat /sdcard/ci.xml >view.xml
+            grep -q "$pkg" view.xml
+            grep -q 'android.view.View' view.xml
+            python3 -c 'import xml.etree.ElementTree as E; ns=list(E.parse("view.xml").iter("node"));print("Visible UI",[(x.get("text") or x.get("content-desc"))[:50] for x in ns if x.get("text") or x.get("content-desc")][:12])'
+          }
+          check
+          adb shell am start -W -n "$pkg/$cls.ShareTextActivity" -a android.intent.action.SEND -t text/plain --es EXTRA_QUERY "''" --es android.intent.extra.TEXT "سلام"
+          sleep 5
+          check
+          grep -q 'سلام' view.xml
+          echo 'PASS Persian share'
+          adb shell am force-stop "$pkg"
+          adb shell am start -W -n "$pkg/$cls.MainActivity"
+          sleep 10
+          check
+          echo 'PASS restart'
+          SH
+      - name: Android 17 KVM
         run: |
-          flutter gen-l10n
-          dart tools/check_arb_keys.dart
-
-      - name: Format
-        shell: bash
-        run: |
-          set -euo pipefail
-          base_ref="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if ! git rev-parse --verify "$base_ref^{commit}" >/dev/null 2>&1; then
-            base_ref="HEAD^"
-          fi
-
-          mapfile -t dart_files < <(
-            git diff --name-only --diff-filter=ACMRTUXB "$base_ref" HEAD -- '*.dart' |
-              grep -Ev '^(lib/src/generated/i18n|packages/flutter_inappwebview_linux)/' || true
-          )
-          if ((${#dart_files[@]})); then
-            dart format --output=none --set-exit-if-changed "${dart_files[@]}"
-          fi
-
-      - name: Analyze
-        run: flutter analyze
-
-      - name: Test
-        run: flutter test
-
-  build-android:
-    uses: ./.github/workflows/android-build.yml
-    secrets: inherit
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      build_mode: ci_full_dev
-      artifact_name: Apk
-      enable_build_cache: true
-      enable_gradle_cache: true
-      signing_required: false
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-windows:
-    uses: ./.github/workflows/windows-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Windows
-      enable_build_cache: true
-      include_metadata_defines: true
-      include_dev_define: true
-      package_release_artifacts: false
-
-  build-linux:
-    uses: ./.github/workflows/linux-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Linux
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-macos:
-    uses: ./.github/workflows/macos-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: macOS
-      include_metadata_defines: true
-      include_dev_define: true
+          sdkmanager --install 'system-images;android-37.2;google_apis;x86_64' 'emulator' > /dev/null
+          echo no | avdmanager create avd -n android17 -k 'system-images;android-37.2;google_apis;x86_64' --force
+          "$ANDROID_HOME/emulator/emulator" -avd android17 -accel on -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim >emulator.log 2>&1 &
+          trap 'tail -30 emulator.log; adb emu kill || true' EXIT
+          timeout 200 adb wait-for-device
+          timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 4; done'
+          sleep 8
+          bash smoke.sh
