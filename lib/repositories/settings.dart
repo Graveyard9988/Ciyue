@@ -410,7 +410,7 @@ class Settings extends ChangeNotifier {
         prefs.getBool("enableWritingCheckHistory") ?? true;
 
     ttsEngine = prefs.getString("ttsEngine");
-    ttsLanguage = prefs.getString("ttsLanguage");
+    ttsLanguage = "fa-IR";
     final ttsLanguageFavoritesString = prefs.getString("ttsLanguageFavorites");
     if (ttsLanguageFavoritesString != null) {
       try {
@@ -434,13 +434,13 @@ class Settings extends ChangeNotifier {
       orElse: () => PronunciationMode.packFirst,
     );
     wiktionaryPronunciationEnabled =
-        prefs.getBool("wiktionaryPronunciationEnabled") ?? false;
+        true;
     forvoPronunciationEnabled =
         prefs.getBool("forvoPronunciationEnabled") ?? false;
     wiktionaryPronunciationLanguage =
-        prefs.getString("wiktionaryPronunciationLanguage") ?? "";
+        "fa";
     forvoPronunciationLanguage =
-        prefs.getString("forvoPronunciationLanguage") ?? "";
+        "fa";
 
     final aiProviderConfigsString = prefs.getString("aiProviderConfigs");
     if (aiProviderConfigsString != null) {
