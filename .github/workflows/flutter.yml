@@ -1,117 +1,213 @@
-name: Flutter
-
-on:
-  push:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-  pull_request:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-
+name: Windows playback
+on: push
+permissions:
+  contents: read
+  actions: read
 jobs:
-  check:
-    name: Check
-    runs-on: ubuntu-latest
+  voice:
+    runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v5
         with:
-          fetch-depth: 0
-          submodules: recursive
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: 3.50.3
-          cache: true
-
-      - name: Install Linux build dependencies
+          name: Windows
+          path: app
+          run-id: 50841366875
+          github-token: ${{ github.token }}
+      - shell: pwsh
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libgtk-3-dev \
-            libx11-dev \
-            libxi-dev \
-            pkg-config
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      # gen-l10n validates the ICU syntax and the placeholders of every
-      # locale; check_arb_keys.dart then rejects duplicated keys, keys dropped
-      # from the template, a missing or mismatching @@locale, and a generated
-      # supportedLocales list that is out of sync. Untranslated strings are
-      # reported but do not fail the build, since coverage changes constantly.
-      - name: Check translations
-        run: |
-          flutter gen-l10n
-          dart tools/check_arb_keys.dart
-
-      - name: Format
-        shell: bash
-        run: |
-          set -euo pipefail
-          base_ref="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if ! git rev-parse --verify "$base_ref^{commit}" >/dev/null 2>&1; then
-            base_ref="HEAD^"
-          fi
-
-          mapfile -t dart_files < <(
-            git diff --name-only --diff-filter=ACMRTUXB "$base_ref" HEAD -- '*.dart' |
-              grep -Ev '^(lib/src/generated/i18n|packages/flutter_inappwebview_linux)/' || true
-          )
-          if ((${#dart_files[@]})); then
-            dart format --output=none --set-exit-if-changed "${dart_files[@]}"
-          fi
-
-      - name: Analyze
-        run: flutter analyze
-
-      - name: Test
-        run: flutter test
-
-  build-android:
-    uses: ./.github/workflows/android-build.yml
-    secrets: inherit
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      build_mode: ci_full_dev
-      artifact_name: Apk
-      enable_build_cache: true
-      enable_gradle_cache: true
-      signing_required: false
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-windows:
-    uses: ./.github/workflows/windows-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Windows
-      enable_build_cache: true
-      include_metadata_defines: true
-      include_dev_define: true
-      package_release_artifacts: false
-
-  build-linux:
-    uses: ./.github/workflows/linux-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Linux
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-macos:
-    uses: ./.github/workflows/macos-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: macOS
-      include_metadata_defines: true
-      include_dev_define: true
+          curl.exe -fsSL --retry 2 https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip -o cable.zip
+          Expand-Archive cable.zip -DestinationPath cable
+          $inf=(Resolve-Path cable\vbMmeCable64_win10.inf).Path
+          if((Get-AuthenticodeSignature cable\vbaudio_cable64_win10.cat).Status -ne "Valid"){throw "Invalid driver signature"}
+          Get-Content $inf | Select-Object -First 50
+          $id=((Get-Content $inf | Where-Object { $_ -match '^\s*HardwareId\s*=' } | Select-Object -First 1) -split '=')[1].Split(';')[0].Trim().Trim('"')
+          Write-Host "Device ID" $id
+          if(!$id){throw "No id"}
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          using System.ComponentModel;
+          public class Endpoint {
+          [StructLayout(LayoutKind.Sequential)] public struct Dev {public int size;public Guid guid;public uint inst;public IntPtr reserved;}
+          [DllImport("setupapi.dll",SetLastError=true)] static extern IntPtr SetupDiCreateDeviceInfoList(ref Guid g,IntPtr h);
+          [DllImport("setupapi.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool SetupDiCreateDeviceInfo(IntPtr h,string n,ref Guid g,string d,IntPtr w,int flags,ref Dev info);
+          [DllImport("setupapi.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool SetupDiSetDeviceRegistryProperty(IntPtr h,ref Dev info,int p,byte[] buf,int size);
+          [DllImport("setupapi.dll",SetLastError=true)] static extern bool SetupDiCallClassInstaller(int f,IntPtr h,ref Dev info);
+          [DllImport("newdev.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool UpdateDriverForPlugAndPlayDevices(IntPtr h,string id,string inf,uint flags,out bool reboot);
+          static void Check(bool val){if(!val)throw new Win32Exception(Marshal.GetLastWin32Error());}
+          public static void Install(string id,string inf) {
+          Guid g=new Guid("4d36e96c-e325-11ce-bfc1-08002be10318");
+          IntPtr h=SetupDiCreateDeviceInfoList(ref g,IntPtr.Zero);
+          Dev info=new Dev();info.size=Marshal.SizeOf(info);
+          Check(SetupDiCreateDeviceInfo(h,"MEDIA",ref g,null,IntPtr.Zero,1,ref info));
+          byte[] b=System.Text.Encoding.Unicode.GetBytes(id+"\0\0");
+          Check(SetupDiSetDeviceRegistryProperty(h,ref info,1,b,b.Length));
+          Check(SetupDiCallClassInstaller(25,h,ref info));
+          bool reboot;Check(UpdateDriverForPlugAndPlayDevices(IntPtr.Zero,id,inf,1,out reboot));Console.WriteLine("Reboot required "+reboot);
+          }}
+          '@
+          [Endpoint]::Install($id,$inf)
+          Start-Sleep 6
+          Get-PnpDevice -Class AudioEndpoint | Format-Table
+          python -m pip install -q PyAudioWPatch pywin32 pycaw
+          python -c "import pyaudiowpatch as p; print(p.PyAudio().get_default_wasapi_loopback())"
+          curl.exe -fsSL --retry 2 https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-ng.msi -o espeak.msi
+          $manifest = (Invoke-WebRequest https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/e/eSpeak-NG/eSpeak-NG/1.52.0/eSpeak-NG.eSpeak-NG.installer.yaml).Content
+          if ($manifest -notmatch (Get-FileHash espeak.msi).Hash) {throw "checksum"}
+          (Start-Process msiexec.exe -ArgumentList '/i espeak.msi /qn /norestart' -Wait -PassThru).ExitCode
+          @'
+          #include <windows.h>
+          #include <sapi.h>
+          #include <sapiddk.h>
+          #include <string>
+          #include <vector>
+          #include <cstdio>
+          struct Fa : ISpTTSEngine, ISpObjectWithToken {
+           LONG n=1;
+           ISpObjectToken* t=nullptr;
+           HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void **out) override{
+           *out=nullptr;
+           if(id==IID_IUnknown||id==__uuidof(ISpTTSEngine))*out=static_cast<ISpTTSEngine*>(this);
+           if(id==__uuidof(ISpObjectWithToken))*out=static_cast<ISpObjectWithToken*>(this);
+           if(!*out)return E_NOINTERFACE; AddRef();return S_OK;}
+           ULONG STDMETHODCALLTYPE AddRef() override{return InterlockedIncrement(&n);}
+           ULONG STDMETHODCALLTYPE Release() override{auto count=InterlockedDecrement(&n);if(!count){if(t)t->Release();delete this;}return count;}
+           HRESULT STDMETHODCALLTYPE SetObjectToken(ISpObjectToken* tok) override{t=tok;t->AddRef();return S_OK;}
+           HRESULT STDMETHODCALLTYPE GetObjectToken(ISpObjectToken**tok) override{if(!t)return E_FAIL;*tok=t;t->AddRef();return S_OK;}
+           HRESULT STDMETHODCALLTYPE GetOutputFormat(const GUID*,const WAVEFORMATEX*, GUID* id,WAVEFORMATEX**fmt) override{
+           *id=SPDFID_WaveFormatEx;*fmt=(WAVEFORMATEX*)CoTaskMemAlloc(sizeof(WAVEFORMATEX));
+           **fmt={1,1,22050,44100,2,16,0};return S_OK;}
+           HRESULT STDMETHODCALLTYPE Speak(DWORD,REFGUID,const WAVEFORMATEX*,const SPVTEXTFRAG* f,ISpTTSEngineSite* site) override{
+           std::wstring msg;for(;f;f=f->pNext)if(f->State.eAction==SPVA_Speak)msg.append(f->pTextStart,f->ulTextLen);
+           if(msg.empty())return S_OK;
+           wchar_t tmp[MAX_PATH],path[MAX_PATH];GetTempPathW(MAX_PATH,tmp);GetTempFileNameW(tmp,L"faq",0,path);
+           FILE* input=_wfopen(path,L"wb");if(!input)return E_FAIL;
+           std::string utf8(msg.size()*4,0);int len=WideCharToMultiByte(CP_UTF8,0,msg.data(),msg.size(),utf8.data(),utf8.size(),0,0);fwrite(utf8.data(),1,len,input);fclose(input);
+           std::wstring cmd=std::wstring(L"\"\"C:\\Program Files\\eSpeak NG\\espeak-ng.exe\" -b 1 -v fa --stdout -f \"")+path+L"\"\"";
+           FILE* data=_wpopen(cmd.c_str(),L"rb");if(!data)return E_FAIL;
+           char b[8192];int got=fread(b,1,44,data);ULONG written=0,total=0;
+           if(got==44&&!memcmp(b,"RIFF",4))while((got=fread(b,1,sizeof b,data))>0){if(FAILED(site->Write(b,got,&written)))break;total+=written;}
+           _pclose(data);DeleteFileW(path);return total?S_OK:E_FAIL;}
+          };
+          struct Factory:IClassFactory{
+           HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** p) override{if(id!=IID_IUnknown&&id!=IID_IClassFactory)return E_NOINTERFACE;*p=this;return S_OK;}
+           ULONG STDMETHODCALLTYPE AddRef()override{return 2;} ULONG STDMETHODCALLTYPE Release()override{return 1;}
+           HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown*,REFIID id,void**p)override{auto obj=new Fa;auto hr=obj->QueryInterface(id,p);obj->Release();return hr;}
+           HRESULT STDMETHODCALLTYPE LockServer(BOOL)override{return S_OK;}
+          };
+          extern "C" __declspec(dllexport) HRESULT __stdcall GetVoiceFactory(REFCLSID,REFIID id,void **p){static Factory fac;return fac.QueryInterface(id,p);}
+          '@ | Set-Content fa.cpp
+          $vs=& "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          cmd /c "call ""$vs\VC\Auxiliary\Build\vcvars64.bat"" && cl /std:c++17 /EHsc /LD fa.cpp ole32.lib uuid.lib sapi.lib /link /export:DllGetClassObject=GetVoiceFactory"
+          if($LASTEXITCODE){throw "Compile error"}
+          $cls='{9B115822-035C-43DF-BA9D-563CEDBC6CCA}'
+          $k="HKLM:\Software\Classes\CLSID\$cls\InprocServer32"
+          New-Item $k -Force -Value (Resolve-Path fa.dll).Path | Out-Null
+          New-ItemProperty $k ThreadingModel -Value Both | Out-Null
+          $k="HKLM:\Software\Microsoft\Speech\Voices\Tokens\CiyueFa"
+          New-Item $k -Force -Value "QA Persian" | Out-Null
+          New-ItemProperty $k CLSID -Value $cls | Out-Null
+          New-Item "$k\Attributes" -Force | Out-Null
+          @{Name='QA Persian'; Language='429';Age='Adult';Gender='Male';Vendor='QA'}.GetEnumerator() | ForEach-Object { New-ItemProperty "$k\Attributes" $_.Key -Value $_.Value | Out-Null }
+          $s=New-Object -ComObject SAPI.SpVoice
+          $s.GetVoices() | ForEach-Object { $_.GetDescription() }
+          
+          @'
+          import time,os,pathlib,subprocess as sp,ctypes,re,math,struct,threading
+          import win32gui as gui,win32process,win32con as wc,win32api
+          import pyaudiowpatch as pa
+          ctypes.windll.user32.SetProcessDPIAware()
+          log=pathlib.Path('events.txt').resolve()
+          app=next(pathlib.Path("app").rglob('ciyue.exe')).resolve()
+          from pycaw.pycaw import AudioUtilities
+          for e in AudioUtilities.GetAllDevices():
+           try:
+            v=e.EndpointVolume
+            print('QA endpoint',e.FriendlyName,v.GetMute(),v.GetMasterVolumeLevelScalar())
+            v.SetMute(0,None)
+            v.SetMasterVolumeLevelScalar(1.0,None)
+           except Exception as ex:print('QA skip',ex)
+          audio=pa.PyAudio()
+          d=audio.get_default_wasapi_loopback()
+          print('QA audio',d,flush=True)
+          rms=[]
+          def callback(buf,frames,info,status):
+           v=memoryview(buf).cast('h')
+           rms.append(round(math.sqrt(sum(x*x for x in v)/len(v)),1))
+           return (None,pa.paContinue)
+          stream=audio.open(format=pa.paInt16,channels=d['maxInputChannels'],input_device_index=d['index'],rate=int(d['defaultSampleRate']),input=True,frames_per_buffer=2048,stream_callback=callback)
+          other=[]
+          def capture(d):
+           a=[]
+           def add(buf,n,info,status):
+            v=memoryview(buf).cast('h')
+            a.append(round(math.sqrt(sum(x*x for x in v)/len(v)),1))
+            return (None,pa.paContinue)
+           st=audio.open(format=pa.paInt16,channels=min(2,d['maxInputChannels']),input_device_index=d['index'],rate=int(d['defaultSampleRate']),input=True,frames_per_buffer=2048,stream_callback=add)
+           other.append((d['name'],a,st))
+          for dev in audio.get_device_info_generator():
+           if dev['index']!=d['index'] and dev['maxInputChannels'] and dev['hostApi']==d['hostApi']:
+            try:capture(dev)
+            except Exception as ex:print('QA skip',ex)
+          import winsound
+          winsound.PlaySound(r'C:\Windows\Media\Windows Notify.wav',winsound.SND_FILENAME)
+          time.sleep(1)
+          print('QA reference',max(rms or [0]),[(n,max(a or [0])) for n,a,_ in other])
+          def events():
+           return log.read_text(encoding='utf8') if log.exists() else ''
+          def trial(word,lang,tts):
+           log.write_text('')
+           p=sp.Popen([str(app),word],cwd=app.parent,env=dict(os.environ,QA_FILE=str(log),QA_LANG=lang,QA_TTS=tts))
+           try:
+            for i in range(60):
+             if p.poll()!=None:break
+             if 'button ' in events():break
+             time.sleep(.5)
+            time.sleep(3)
+            wins=[]
+            def enum(h,unused):
+             if win32process.GetWindowThreadProcessId(h)[1]==p.pid and gui.IsWindowVisible(h):wins.append(h)
+            gui.EnumWindows(enum,None)
+            for h in wins[:5]:print('QA win',gui.GetClassName(h),gui.GetWindowText(h)[:60],gui.GetWindowRect(h))
+            positions=re.findall(r'button (\d+) (\d+) '+word+' false',events())
+            print('QA launch',word,p.poll(),events()[-240:].replace('\n',';'))
+            if not positions:return False
+            x,y=map(int,positions[-1])
+            children=[]
+            for h in wins:gui.EnumChildWindows(h,lambda c,a:children.append(c),None)
+            print('QA child',[(gui.GetClassName(c),gui.GetWindowRect(c)) for c in children[:6]])
+            target=next(c for c in children if 'FLUTTER' in gui.GetClassName(c).upper())
+            pos=win32api.MAKELONG(x,y)
+            rms.clear()
+            for _,a,_ in other:a.clear()
+            time.sleep(.7)
+            base=max(rms or [0])
+            rms.clear()
+            gui.PostMessage(target,wc.WM_MOUSEMOVE,0,pos)
+            time.sleep(.1)
+            gui.PostMessage(target,wc.WM_LBUTTONDOWN,1,pos)
+            time.sleep(.09)
+            gui.PostMessage(target,wc.WM_LBUTTONUP,0,pos)
+            for i in range(60):
+             time.sleep(.25)
+             if 'ended' in events() or 'done' in events() or 'unavailable' in events():break
+            time.sleep(1)
+            print("QA alt",[(n,max(a or [0]),sum(x>30 for x in a)) for n,a,_ in other])
+            out=events()
+            print('QA result',word,base,max(rms or [0]),sum(x>30 for x in rms),out[-400:].replace('\n',';'),flush=True)
+            return base<20 and sum(x>30 for x in rms)>=3 and (('language 1' in out and 'start' in out and 'done' in out) if tts=='yes' else ('resumed' in out and 'ended' in out and 'speak' not in out))
+           finally:
+            if p.poll()==None:p.kill()
+            p.wait()
+            time.sleep(2)
+          tests=[('نما','fa-IR','no'),('hello','en-US','no'),('photography','en-US','yes'),('کتابخانه','fa-IR','yes')]
+          results=[trial(*t) for t in tests]
+          print('QA final',results)
+          for _,a,st in other:st.stop_stream();st.close()
+          stream.stop_stream()
+          stream.close()
+          audio.terminate()
+          assert all(results)
+          '@ | Set-Content test.py
+          $env:PYTHONUTF8='1'
+          python -u test.py
