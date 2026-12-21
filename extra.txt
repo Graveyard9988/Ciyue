@@ -1,0 +1,15 @@
+
+Future<void> probe(State state,bool update) async {
+  final s=state as _OnlineLookupState;
+  if(update){
+    await s._choose('update');
+    final disk=await _OnlineLookupState._openList();
+    final n=disk?.domains.length??0;
+    final hit=n>0 && await s.dns.blocked('child.'+disk!.domains.first);
+    print('LIVE list memory=${s.list?.domains.length} disk=$n applied=$hit');
+  }
+  await Future.delayed(const Duration(seconds:10));
+  final c=s.controller!;
+  final data=await c.evaluateJavascript(source:'''JSON.stringify([document.title.slice(0,85),document.body.innerText.length,document.body.innerText.slice(0,145),document.body.innerText.toLowerCase().includes('apple')||document.body.innerText.includes('کتاب'),document.querySelectorAll('link[rel=stylesheet]').length,document.styleSheets.length])''');
+  print('LIVE page ${s.host} ${await c.getUrl()} stopped=${s.blocked} dnsOffline=${s.offline} $data');
+}
