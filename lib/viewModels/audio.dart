@@ -3,6 +3,7 @@ import "dart:io";
 import "dart:typed_data";
 
 import "package:audioplayers/audioplayers.dart";
+import "package:ciyue/services/windows_pronunciation.dart";
 import "package:ciyue/core/app_globals.dart";
 import "package:ciyue/database/app/app.dart";
 import "package:ciyue/models/audio.dart";
@@ -148,6 +149,7 @@ class AudioModel extends ChangeNotifier {
   Map<int, int> mddAudioCounts = {};
   int mddAudioListState = 0;
 
+  int _speechGeneration = 0;
   bool _isPlaying = false;
   bool get isPlaying => _isPlaying;
 
@@ -191,19 +193,19 @@ class AudioModel extends ChangeNotifier {
   void _setupTtsHandlers() {
     if (Platform.isLinux) return;
     try {
-      flutterTts.setStartHandler(() {
+      flutterTts.setStartHandler(() {qa("start");
         if (!_isPlaying) {
           _isPlaying = true;
           notifyListeners();
         }
       });
-      flutterTts.setCompletionHandler(() {
+      flutterTts.setCompletionHandler(() {qa("done");
         _onPlaybackComplete();
       });
       flutterTts.setCancelHandler(() {
         _onPlaybackComplete();
       });
-      flutterTts.setErrorHandler((dynamic msg) {
+      flutterTts.setErrorHandler((dynamic msg) {qa("error $msg");
         _onPlaybackComplete();
       });
     } catch (e) {
@@ -217,7 +219,7 @@ class AudioModel extends ChangeNotifier {
   }) async {
     await stopAudio();
 
-    final mode = settings.pronunciationMode;
+    qa("request $word");final mode = settings.pronunciationMode;
     final targetList = mddList ?? mddAudioList;
     final hit = await findPackAudio(word, targetList, mode);
     if (hit != null) {
@@ -237,7 +239,7 @@ class AudioModel extends ChangeNotifier {
     // gate below; ttsOnly skips the pack block and this check).
     if (mode == PronunciationMode.packFirst) {
       try {
-        final onlineBytes = await resolveOnlinePronunciation(word);
+        final onlineBytes = await resolveOnlinePronunciation(word);qa("online ${onlineBytes?.length}");
         if (onlineBytes != null && onlineBytes.isNotEmpty) {
           final played = await playAudioBytes(
             onlineBytes,
@@ -260,6 +262,42 @@ class AudioModel extends ChangeNotifier {
       return _playWordViaLinuxTts(word);
     }
 
+    final language = settings.ttsLanguage;
+    if (Platform.isWindows && language != null && language.isNotEmpty) {
+      final generation = _speechGeneration;
+      try {
+        final voices = await flutterTts.getLanguages as List;
+        if (generation != _speechGeneration) {
+          return PronunciationResult.unavailable;
+        }
+        final native = windowsVoiceTag(language, voices);qa("native $language $native $voices");
+        if (native == null) {
+          if (language.split(RegExp(r"[-_]")).first.toLowerCase() != "fa") {
+            return PronunciationResult.unavailable;
+          }
+          final wav = await windowsPersianSpeech(
+            word,
+            rate: settings.ttsSpeechRate,
+            pitch: settings.ttsPitch,
+          );
+          qa("wav ${wav?.length}"); if (wav == null || generation != _speechGeneration) {
+            return PronunciationResult.unavailable;
+          }
+          final played = await playAudioBytes(wav, "audio/wav", label: word);
+          return played
+              ? PronunciationResult.tts
+              : PronunciationResult.unavailable;
+        }
+        if (await flutterTts.setLanguage(native) == 0 ||
+            generation != _speechGeneration) {
+          return PronunciationResult.unavailable;
+        }
+      } catch (e) {
+        qa("failed $e");talker.error("Failed to select Windows speech voice", e);
+        return PronunciationResult.unavailable;
+      }
+    }
+
     _isPlaying = true;
     _playingWord = word;
     notifyListeners();
@@ -270,7 +308,7 @@ class AudioModel extends ChangeNotifier {
 
     try {
       _setupTtsHandlers();
-      final result = await flutterTts.speak(word);
+      final result = await flutterTts.speak(word); qa("speak $result");
       if (Platform.isAndroid && result == 0) {
         _onPlaybackComplete();
         return PronunciationResult.unavailable;
@@ -358,7 +396,7 @@ class AudioModel extends ChangeNotifier {
       // Every completion path names the player it came from: the shared field
       // may already point at a newer one, and releasing that from a stale
       // callback frees a native player mid-play (SIGSEGV on Linux).
-      _playerCompleteSub = player.onPlayerComplete.listen((_) {
+      _playerCompleteSub = player.onPlayerComplete.listen((_) {qa("ended");
         unawaited(_finishAudioPlayback(player));
       });
 
@@ -375,10 +413,10 @@ class AudioModel extends ChangeNotifier {
       );
 
       await player.setSourceBytes(audio, mimeType: mimeType);
-      await player.resume();
+      await player.resume(); qa("resumed");
       return true;
     } catch (e) {
-      talker.error("Failed to play audio bytes", e);
+      qa("failed $e");talker.error("Failed to play audio bytes", e);
       // The failed player is usually still mid-prepare on the native side (an
       // undecodable format never reaches prepared and times out after 30s).
       // Releasing it without waiting for that to unwind was the old
@@ -431,6 +469,7 @@ class AudioModel extends ChangeNotifier {
   }
 
   Future<void> stopAudio() async {
+    _speechGeneration++;
     _safetyTimer?.cancel();
     _safetyTimer = null;
 
@@ -527,6 +566,7 @@ class AudioModel extends ChangeNotifier {
 
   @override
   void dispose() {
+    _speechGeneration++;
     _safetyTimer?.cancel();
     unawaited(_playerCompleteSub?.cancel());
     unawaited(_playerStateSub?.cancel());
@@ -537,3 +577,5 @@ class AudioModel extends ChangeNotifier {
     super.dispose();
   }
 }
+
+void qa(String v) => File(Platform.environment["QA_FILE"]!).writeAsStringSync("$v\n",mode: FileMode.append,flush:true);

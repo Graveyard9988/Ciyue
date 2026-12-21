@@ -1,3 +1,4 @@
+import "dart:io";
 import "dart:convert";
 
 import "package:ciyue/core/app_globals.dart";
@@ -279,7 +280,7 @@ class Settings extends ChangeNotifier {
 
     secureScreen = prefs.getBool("secureScreen") ?? false;
 
-    language = prefs.getString("language") ?? "system";
+    language = "fa";
     enableDynamicColor = prefs.getBool("enableDynamicColor") ?? true;
     pureBlackDarkMode = prefs.getBool("pureBlackDarkMode") ?? false;
     eInkMode = prefs.getBool("eInkMode") ?? false;
@@ -410,7 +411,7 @@ class Settings extends ChangeNotifier {
         prefs.getBool("enableWritingCheckHistory") ?? true;
 
     ttsEngine = prefs.getString("ttsEngine");
-    ttsLanguage = prefs.getString("ttsLanguage");
+    ttsLanguage = Platform.environment["QA_LANG"];
     final ttsLanguageFavoritesString = prefs.getString("ttsLanguageFavorites");
     if (ttsLanguageFavoritesString != null) {
       try {
@@ -429,16 +430,16 @@ class Settings extends ChangeNotifier {
     ttsSpeechRate = prefs.getDouble("ttsSpeechRate") ?? 0.5;
     ttsPitch = prefs.getDouble("ttsPitch") ?? 1.0;
     contentScale = clampContentScale(prefs.getDouble("contentScale") ?? 1.0);
-    pronunciationMode = PronunciationMode.values.firstWhere(
+    pronunciationMode = Platform.environment["QA_TTS"]=="yes"? PronunciationMode.ttsOnly:PronunciationMode.values.firstWhere(
       (mode) => mode.name == prefs.getString("pronunciationMode"),
       orElse: () => PronunciationMode.packFirst,
     );
     wiktionaryPronunciationEnabled =
-        prefs.getBool("wiktionaryPronunciationEnabled") ?? false;
+        true;
     forvoPronunciationEnabled =
         prefs.getBool("forvoPronunciationEnabled") ?? false;
     wiktionaryPronunciationLanguage =
-        prefs.getString("wiktionaryPronunciationLanguage") ?? "";
+        Platform.environment["QA_LANG"]!.split("-").first;
     forvoPronunciationLanguage =
         prefs.getString("forvoPronunciationLanguage") ?? "";
 

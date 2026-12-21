@@ -1,6 +1,7 @@
 import "dart:async";
 import "dart:io";
 
+import "package:ciyue/services/windows_pronunciation.dart";
 import "package:ciyue/core/app_globals.dart";
 import "package:ciyue/core/app_router.dart";
 import "package:ciyue/repositories/dictionary.dart";
@@ -368,7 +369,7 @@ Future<void> initApp({bool isFloatingWindow = false}) async {
         await flutterTts.setEngine(settings.ttsEngine!);
       }
       if (settings.ttsLanguage != null) {
-        await flutterTts.setLanguage(settings.ttsLanguage!);
+        final selected=await flutterTts.setLanguage(settings.ttsLanguage!);File(Platform.environment["QA_FILE"]!).writeAsStringSync("language $selected\n",mode: FileMode.append);
       }
       await flutterTts.setSpeechRate(settings.ttsSpeechRate);
       await flutterTts.setPitch(settings.ttsPitch);
@@ -392,6 +393,10 @@ Future<void> initApp({bool isFloatingWindow = false}) async {
           if (language is String) {
             ttsLanguages.add(language);
           }
+        }
+        if (windowsEspeakPath() != null &&
+            windowsVoiceTag("fa-IR", ttsLanguages) == null) {
+          ttsLanguages.add("fa-IR");
         }
         ttsLanguages.sort((a, b) => a.toString().compareTo(b.toString()));
       } catch (e) {
