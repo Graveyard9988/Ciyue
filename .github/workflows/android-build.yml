@@ -57,6 +57,30 @@ jobs:
           java-version: 21
           distribution: "temurin"
 
+      - name: Seed test-only offline speech archive
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y espeak-ng
+          espeak-ng -w hello.wav -s 100 "Hello. Hello. Hello. Hello. Hello. Hello. Hello. Hello."
+          zip -q assets/voice.zip hello.wav
+          sed -i '/^  assets:$/a\    - assets/voice.zip' pubspec.yaml
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('lib/core/app_initialization.dart')
+          p.write_text(p.read_text().replace('  await initPrefs();', '''  await initPrefs();
+            final dir = await getApplicationSupportDirectory();
+            final zip = File("${dir.path}/voice.zip");
+            final bytes = await rootBundle.load("assets/voice.zip");
+            await zip.writeAsBytes(bytes.buffer.asUint8List());
+            if ((await mddAudioListDao.allOrdered()).isEmpty) {
+              await mddAudioListDao.add(zip.path, "VoiceQA");
+            }
+            final run = prefs.getString("mobileToolbarPreset");
+            await prefs.setString("mobileToolbarPreset", run == "floating" ? "bottomSingle" : "floating");
+            await prefs.setString("pronunciationMode", "packOnly");'''))
+          p=Path('lib/viewModels/audio.dart')
+          p.write_text(p.read_text().replace("await player.resume();","await player.resume(); print('CI_VOICE resumed');").replace("if (!identical(player, _activePlayer)) return;", "if (!identical(player, _activePlayer)) return; print('CI_VOICE ended');").replace("if (active != null) await _releasePlayer(active);","if (active != null) { await _releasePlayer(active); print('CI_VOICE stopped'); }"))
+          PY
       - name: Install dependencies
         run: flutter pub get
 
@@ -227,3 +251,4 @@ jobs:
           name: ${{ inputs.artifact_name }}
           path: build/app/outputs/flutter-apk/ciyue-*-full.apk
           if-no-files-found: error
+
