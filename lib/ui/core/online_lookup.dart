@@ -4,6 +4,7 @@ import "dart:typed_data";
 import "package:ciyue/core/app_globals.dart" show prefs;
 import "package:ciyue/services/dictionary_blocklist.dart";
 import "package:ciyue/services/dictionary_dns.dart";
+import "package:ciyue/services/dictionary_resources.dart";
 import "package:ciyue/src/generated/i18n/app_localizations.dart";
 import "package:material_ui/material_ui.dart";
 import "package:flutter_inappwebview/flutter_inappwebview.dart";
@@ -33,6 +34,7 @@ class _OnlineLookupState extends State<OnlineLookup> {
   }
 
   late DictionaryDns dns;
+  DictionaryResources? resources;
   DictionaryBlocklist? list;
   bool ready = false, updating = false;
   @override
@@ -55,12 +57,14 @@ class _OnlineLookupState extends State<OnlineLookup> {
   }
 
   void _replaceFilter(DictionaryDnsMode mode) {
+    resources?.close();
     dns.close();
     setState(() {
       dns = DictionaryDns(
         mode: mode,
         domains: list?.domains ?? const <String>{},
       );
+      resources = DictionaryResources(widget.uri, dns.blocked);
       blocked = 0;
       offline = false;
       ready = true;
@@ -115,6 +119,7 @@ class _OnlineLookupState extends State<OnlineLookup> {
   late final host = widget.uri.host;
   @override
   void dispose() {
+    resources?.close();
     dns.close();
     super.dispose();
   }
@@ -218,38 +223,50 @@ class _OnlineLookupState extends State<OnlineLookup> {
                         final url = action.request.url;
                         if (url == null ||
                             url.scheme != "https" ||
-                            (action.isForMainFrame && url.host != host)) {
+                            (action.isForMainFrame &&
+                                url.origin != widget.uri.origin)) {
                           return NavigationActionPolicy.CANCEL;
                         }
                         return NavigationActionPolicy.ALLOW;
                       },
-                      // Android reports the initial resource URL only. The
-                      // shield explains this limitation for redirected loads.
                       shouldInterceptRequest: (_, request) async {
                         final url = request.url;
-                        if (url.scheme != "https") {
-                          return WebResourceResponse(data: Uint8List(0));
+                        final loader = resources;
+                        final empty = WebResourceResponse(
+                          data: Uint8List(0),
+                          contentType: "text/plain",
+                        );
+                        if (loader == null ||
+                            !mounted ||
+                            url.scheme != "https") {
+                          return empty;
                         }
-                        if (url.host == host) return null;
-                        final filter = dns;
-                        final deny =
-                            request.isForMainFrame == true ||
-                            await filter.blocked(url.host);
-                        if (!identical(filter, dns)) {
-                          return WebResourceResponse(data: Uint8List(0));
+                        if (request.isForMainFrame == true) {
+                          return DictionaryResources.permitted(url, widget.uri)
+                              ? null
+                              : empty;
                         }
-                        if (mounted && (deny || offline != dns.unavailable)) {
+                        final result = await loader.load(
+                          url,
+                          request.method ?? "GET",
+                          request.headers ?? const {},
+                        );
+                        if (!mounted || loader != resources) return empty;
+                        if (result == null || offline != dns.unavailable) {
                           setState(() {
-                            if (deny) blocked++;
+                            if (result == null) blocked++;
                             offline = dns.unavailable;
                           });
                         }
-                        return deny
-                            ? WebResourceResponse(
-                                data: Uint8List(0),
-                                contentType: "text/plain",
-                              )
-                            : null;
+                        if (result == null) return empty;
+                        return WebResourceResponse(
+                          data: result.data,
+                          contentType: result.mime,
+                          contentEncoding: result.encoding,
+                          headers: result.headers,
+                          statusCode: 200,
+                          reasonPhrase: "OK",
+                        );
                       },
                     ),
                   ),
