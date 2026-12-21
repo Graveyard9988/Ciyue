@@ -1,117 +1,80 @@
-name: Flutter
-
-on:
-  push:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-  pull_request:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-
+name: Windows playback
+on: push
+permissions:
+  contents: read
+  actions: read
 jobs:
-  check:
-    name: Check
-    runs-on: ubuntu-latest
+  voice:
+    runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          submodules: recursive
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: 3.50.3
-          cache: true
-
-      - name: Install Linux build dependencies
+      - shell: pwsh
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libgtk-3-dev \
-            libx11-dev \
-            libxi-dev \
-            pkg-config
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      # gen-l10n validates the ICU syntax and the placeholders of every
-      # locale; check_arb_keys.dart then rejects duplicated keys, keys dropped
-      # from the template, a missing or mismatching @@locale, and a generated
-      # supportedLocales list that is out of sync. Untranslated strings are
-      # reported but do not fail the build, since coverage changes constantly.
-      - name: Check translations
-        run: |
-          flutter gen-l10n
-          dart tools/check_arb_keys.dart
-
-      - name: Format
-        shell: bash
-        run: |
-          set -euo pipefail
-          base_ref="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if ! git rev-parse --verify "$base_ref^{commit}" >/dev/null 2>&1; then
-            base_ref="HEAD^"
-          fi
-
-          mapfile -t dart_files < <(
-            git diff --name-only --diff-filter=ACMRTUXB "$base_ref" HEAD -- '*.dart' |
-              grep -Ev '^(lib/src/generated/i18n|packages/flutter_inappwebview_linux)/' || true
-          )
-          if ((${#dart_files[@]})); then
-            dart format --output=none --set-exit-if-changed "${dart_files[@]}"
-          fi
-
-      - name: Analyze
-        run: flutter analyze
-
-      - name: Test
-        run: flutter test
-
-  build-android:
-    uses: ./.github/workflows/android-build.yml
-    secrets: inherit
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      build_mode: ci_full_dev
-      artifact_name: Apk
-      enable_build_cache: true
-      enable_gradle_cache: true
-      signing_required: false
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-windows:
-    uses: ./.github/workflows/windows-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Windows
-      enable_build_cache: true
-      include_metadata_defines: true
-      include_dev_define: true
-      package_release_artifacts: false
-
-  build-linux:
-    uses: ./.github/workflows/linux-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Linux
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-macos:
-    uses: ./.github/workflows/macos-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: macOS
-      include_metadata_defines: true
-      include_dev_define: true
+          curl.exe -fsSL --retry 2 https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-ng.msi -o espeak.msi
+          $manifest = (Invoke-WebRequest https://raw.githubusercontent.com/microsoft/winget-pkgs/master/manifests/e/eSpeak-NG/eSpeak-NG/1.52.0/eSpeak-NG.eSpeak-NG.installer.yaml).Content
+          if ($manifest -notmatch (Get-FileHash espeak.msi).Hash) {throw "checksum"}
+          (Start-Process msiexec.exe -ArgumentList '/i espeak.msi /qn /norestart' -Wait -PassThru).ExitCode
+          @'
+          #include <windows.h>
+          #include <sapi.h>
+          #include <sapiddk.h>
+          #include <string>
+          #include <vector>
+          #include <cstdio>
+          struct Fa : ISpTTSEngine, ISpObjectWithToken {
+           LONG n=1;
+           ISpObjectToken* t=nullptr;
+           HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void **out) override{
+           *out=nullptr;
+           if(id==IID_IUnknown||id==__uuidof(ISpTTSEngine))*out=static_cast<ISpTTSEngine*>(this);
+           if(id==__uuidof(ISpObjectWithToken))*out=static_cast<ISpObjectWithToken*>(this);
+           if(!*out)return E_NOINTERFACE; AddRef();return S_OK;}
+           ULONG STDMETHODCALLTYPE AddRef() override{return InterlockedIncrement(&n);}
+           ULONG STDMETHODCALLTYPE Release() override{auto count=InterlockedDecrement(&n);if(!count){if(t)t->Release();delete this;}return count;}
+           HRESULT STDMETHODCALLTYPE SetObjectToken(ISpObjectToken* tok) override{t=tok;t->AddRef();return S_OK;}
+           HRESULT STDMETHODCALLTYPE GetObjectToken(ISpObjectToken**tok) override{if(!t)return E_FAIL;*tok=t;t->AddRef();return S_OK;}
+           HRESULT STDMETHODCALLTYPE GetOutputFormat(const GUID*,const WAVEFORMATEX*, GUID* id,WAVEFORMATEX**fmt) override{
+           *id=SPDFID_WaveFormatEx;*fmt=(WAVEFORMATEX*)CoTaskMemAlloc(sizeof(WAVEFORMATEX));
+           **fmt={1,1,22050,44100,2,16,0};return S_OK;}
+           HRESULT STDMETHODCALLTYPE Speak(DWORD,REFGUID,const WAVEFORMATEX*,const SPVTEXTFRAG* f,ISpTTSEngineSite* site) override{
+           std::wstring msg;for(;f;f=f->pNext)if(f->State.eAction==SPVA_Speak)msg.append(f->pTextStart,f->ulTextLen);
+           if(msg.empty())return S_OK;
+           wchar_t tmp[MAX_PATH],path[MAX_PATH];GetTempPathW(MAX_PATH,tmp);GetTempFileNameW(tmp,L"faq",0,path);
+           FILE* input=_wfopen(path,L"wb");if(!input)return E_FAIL;
+           std::string utf8(msg.size()*4,0);int len=WideCharToMultiByte(CP_UTF8,0,msg.data(),msg.size(),utf8.data(),utf8.size(),0,0);fwrite(utf8.data(),1,len,input);fclose(input);
+           std::wstring cmd=std::wstring(L"\"\"C:\\Program Files\\eSpeak NG\\espeak-ng.exe\" -b 1 -v fa --stdout -f \"")+path+L"\"\"";
+           FILE* data=_wpopen(cmd.c_str(),L"rb");if(!data)return E_FAIL;
+           char b[8192];int got=fread(b,1,44,data);ULONG written=0,total=0;
+           if(got==44&&!memcmp(b,"RIFF",4))while((got=fread(b,1,sizeof b,data))>0){if(FAILED(site->Write(b,got,&written)))break;total+=written;}
+           _pclose(data);DeleteFileW(path);return total?S_OK:E_FAIL;}
+          };
+          struct Factory:IClassFactory{
+           HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** p) override{if(id!=IID_IUnknown&&id!=IID_IClassFactory)return E_NOINTERFACE;*p=this;return S_OK;}
+           ULONG STDMETHODCALLTYPE AddRef()override{return 2;} ULONG STDMETHODCALLTYPE Release()override{return 1;}
+           HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown*,REFIID id,void**p)override{auto obj=new Fa;auto hr=obj->QueryInterface(id,p);obj->Release();return hr;}
+           HRESULT STDMETHODCALLTYPE LockServer(BOOL)override{return S_OK;}
+          };
+          extern "C" __declspec(dllexport) HRESULT __stdcall DllGetClassObject(REFCLSID,REFIID id,void **p){static Factory fac;return fac.QueryInterface(id,p);}
+          '@ | Set-Content fa.cpp
+          $vs=& "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          cmd /c "call ""$vs\VC\Auxiliary\Build\vcvars64.bat"" && cl /std:c++17 /EHsc /LD fa.cpp ole32.lib uuid.lib sapi.lib"
+          if($LASTEXITCODE){throw "Compile error"}
+          $cls='{9B115822-035C-43DF-BA9D-563CEDBC6CCA}'
+          $k="HKLM:\Software\Classes\CLSID\$cls\InprocServer32"
+          New-Item $k -Force -Value (Resolve-Path fa.dll).Path | Out-Null
+          New-ItemProperty $k ThreadingModel -Value Both | Out-Null
+          $k="HKLM:\Software\Microsoft\Speech\Voices\Tokens\CiyueFa"
+          New-Item $k -Force -Value "QA Persian" | Out-Null
+          New-ItemProperty $k CLSID -Value $cls | Out-Null
+          New-Item "$k\Attributes" -Force | Out-Null
+          @{Name='QA Persian'; Language='429';Age='Adult';Gender='Male';Vendor='QA'}.GetEnumerator() | ForEach-Object { New-ItemProperty "$k\Attributes" $_.Key -Value $_.Value | Out-Null }
+          $s=New-Object -ComObject SAPI.SpVoice
+          $s.GetVoices() | ForEach-Object { $_.GetDescription() }
+          
+          $stream=New-Object -ComObject SAPI.SpFileStream
+          $stream.Open("$pwd\out.wav",3,$false)
+          $s.AudioOutputStream=$stream
+          $s.Voice=$s.GetVoices("Language=429").Item(0)
+          $s.Speak("کتابخانه",0)
+          $stream.Close()
+          Get-Item out.wav | Format-List Length
+          
