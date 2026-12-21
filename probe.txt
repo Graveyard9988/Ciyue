@@ -1,0 +1,14 @@
+import 'dart:io';
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ciyue/core/app_globals.dart' show prefs;
+import 'package:ciyue/src/generated/i18n/app_localizations.dart';
+import 'package:ciyue/ui/core/online_lookup.dart';
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  SecurityContext.defaultContext.setTrustedCertificatesBytes(utf8.encode(r"""CERT"""));
+  prefs = await SharedPreferencesWithCache.create(cacheOptions: const SharedPreferencesWithCacheOptions());
+  await prefs.setString("dictionaryDnsMode","off");
+  runApp(MaterialApp(localizationsDelegates: AppLocalizations.localizationsDelegates, supportedLocales: AppLocalizations.supportedLocales, locale: const Locale('fa'), home: OnlineLookup(uri:Uri.parse('https://localhost:8443/'))));
+}
