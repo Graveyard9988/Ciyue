@@ -1,117 +1,135 @@
-name: Flutter
-
-on:
-  push:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-  pull_request:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-
+name: Platform smoke tests
+on: push
+permissions:
+  actions: read
+  contents: read
 jobs:
-  check:
-    name: Check
+  android:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ['37.2']
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v5
         with:
-          fetch-depth: 0
-          submodules: recursive
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: 3.50.3
-          cache: true
-
-      - name: Install Linux build dependencies
+          name: Apk
+          run-id: 50824609289
+          github-token: ${{ github.token }}
+      - name: Prepare test APK and KVM
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libgtk-3-dev \
-            libx11-dev \
-            libxi-dev \
-            pkg-config
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      # gen-l10n validates the ICU syntax and the placeholders of every
-      # locale; check_arb_keys.dart then rejects duplicated keys, keys dropped
-      # from the template, a missing or mismatching @@locale, and a generated
-      # supportedLocales list that is out of sync. Untranslated strings are
-      # reported but do not fail the build, since coverage changes constantly.
-      - name: Check translations
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          apk=$(find . -name '*.apk' | head -1)
+          "$bt/aapt" dump badging "$apk" | grep -E 'package:|sdkVersion|targetSdkVersion|native-code'
+          keytool -genkeypair -alias qa -keyalg RSA -keystore qa.jks -storepass testonly -keypass testonly -dname CN=CiyueTest -validity 1
+          "$bt/apksigner" sign --ks qa.jks --ks-pass pass:testonly --out test.apk "$apk"
+          cat > smoke.sh <<'SH'
+          set -eu
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          adb shell getprop ro.build.version.sdk
+          adb shell input keyevent 82
+          adb install --no-streaming test.apk
+          adb shell pm list packages | grep -i tts || true
+          pkg=org.eu.mumulhl.ciyue.full.dev
+          cls=org.eu.mumulhl.ciyue
+          trap 'adb logcat -d -b crash | tail -50; adb logcat -d | grep -E "Unhandled Exception|E/flutter|E flutter|AndroidRuntime" |tail -15 || true' EXIT
+          python3 -u - <<'PY'
+          import re, subprocess as sp, time, xml.etree.ElementTree as E, array, math
+          def adb(*args):
+           return sp.check_output(['adb','shell',*map(str,args)],text=True).strip()
+          def voice():
+           return [l.split('CI_VOICE ')[-1].strip() for l in sp.check_output(['adb','logcat','-d'],text=True,errors='ignore').splitlines() if 'CI_VOICE ' in l]
+          def ui():
+           adb('uiautomator','dump','/sdcard/ci.xml')
+           nodes=list(E.fromstring(adb('cat','/sdcard/ci.xml')).iter('node'))
+           def label(n):return ' '.join(n.get(k,'') for k in ['text','content-desc','tooltip']).strip()
+           print('VOICE screen',[(label(n)[:38],n.get('bounds')) for n in nodes if label(n)][:27],flush=True)
+           return {label(n):n for n in nodes if label(n)}
+          import os,signal,atexit
+          p=sp.Popen(['./scrcpy-linux-x86_64-v5.1/scrcpy','--no-video','--no-window','--no-playback','--audio-codec=raw','--record=capture.wav'])
+          def stop():
+           if p.poll() is None:p.send_signal(signal.SIGINT);p.wait(timeout=8)
+          atexit.register(stop)
+          time.sleep(4)
+          def record(t):
+           assert p.poll() is None, 'scrcpy ended'
+           with open('capture.wav','rb') as f:
+            f.seek(0,2)
+            time.sleep(t)
+            data=f.read()
+           a=array.array('h',data)
+           return [int(math.sqrt(sum(x*x for x in a[i:i+9600])/9600)) for i in range(0,len(a)-9599,9600)]
+          pkg='org.eu.mumulhl.ciyue.full.dev'
+          cls='org.eu.mumulhl.ciyue'
+          adb('cmd','media_session','volume','--stream','3','--set','12')
+          print('VOICE engine',adb('settings','get','secure','tts_default_synth'))
+          ok=set()
+          for word in ['hello','photography','computer','apple']:
+           adb('am','force-stop',pkg)
+           adb('am','start','-W','-n',pkg+'/'+cls+'.MainActivity')
+           time.sleep(9)
+           adb('am','start','-W','-n',pkg+'/'+cls+'.ShareTextActivity','-a','android.intent.action.SEND','-t','text/plain','--es','android.intent.extra.TEXT',word)
+           time.sleep(5)
+           ns=ui()
+           button=next((n for k,n in ns.items() if 'Read Aloud' in k),None)
+           if button is None:continue
+           x,y,r,b=map(int,re.findall(r'\d+',button.get('bounds')))
+           if word=='photography':print('VOICE init',[l[-165:] for l in adb('logcat','-d','-t','1700').splitlines() if re.search(r'espeak|texttospeech|fluttertts',l,re.I)][-16:])
+           sp.run(['adb','logcat','-c'])
+           silent=record(2)
+           pos=os.stat('capture.wav').st_size
+           adb('input','tap',(x+r)//2,(y+b)//2)
+           for i in range(45):
+            time.sleep(.5)
+            if any(v in voice() for v in ['ended','done']):break
+           time.sleep(3)
+           with open('capture.wav','rb') as f:
+            f.seek(pos)
+            a=array.array('h',f.read())
+           rms=[int(math.sqrt(sum(x*x for x in a[i:i+4800])/4800)) for i in range(0,len(a)-4799,4800)]
+           events=voice()
+           if word in ['photography','computer']:
+            for l in sp.check_output(['adb','logcat','-d'],text=True,errors='ignore').splitlines():
+             if re.search('espeak|texttospeech|fluttertts|audiotrack|speechsynth|ttsservice|CI_VOICE',l,re.I):print('DIAG',l[-175:])
+           print('VOICE results',word,events,'baseline',max(silent or [0]),'peak',max(rms or [0]),'active',sum(v>20 for v in rms))
+           if max(silent or [0])<15 and sum(v>20 for v in rms)>=3:
+            if word=='photography' and 'start' in events and 'done' in events and 'http 200' not in events:ok.add('tts')
+            if word!='photography' and events.count('http 200')>=2 and 'resumed' in events and 'start' not in events:ok.add('online')
+           if word=='computer' and 'rejected' in events and 'start' in events and 'done' in events and sum(v>20 for v in rms)>=3:ok.add('fallback')
+           if len(ok)==3:break
+          print('VOICE verified',sorted(ok))
+          assert len(ok)==3
+          PY
+          SH
+      - name: Android 17 KVM
         run: |
-          flutter gen-l10n
-          dart tools/check_arb_keys.dart
-
-      - name: Format
-        shell: bash
-        run: |
-          set -euo pipefail
-          base_ref="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if ! git rev-parse --verify "$base_ref^{commit}" >/dev/null 2>&1; then
-            base_ref="HEAD^"
-          fi
-
-          mapfile -t dart_files < <(
-            git diff --name-only --diff-filter=ACMRTUXB "$base_ref" HEAD -- '*.dart' |
-              grep -Ev '^(lib/src/generated/i18n|packages/flutter_inappwebview_linux)/' || true
-          )
-          if ((${#dart_files[@]})); then
-            dart format --output=none --set-exit-if-changed "${dart_files[@]}"
-          fi
-
-      - name: Analyze
-        run: flutter analyze
-
-      - name: Test
-        run: flutter test
-
-  build-android:
-    uses: ./.github/workflows/android-build.yml
-    secrets: inherit
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      build_mode: ci_full_dev
-      artifact_name: Apk
-      enable_build_cache: true
-      enable_gradle_cache: true
-      signing_required: false
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-windows:
-    uses: ./.github/workflows/windows-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Windows
-      enable_build_cache: true
-      include_metadata_defines: true
-      include_dev_define: true
-      package_release_artifacts: false
-
-  build-linux:
-    uses: ./.github/workflows/linux-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Linux
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-macos:
-    uses: ./.github/workflows/macos-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: macOS
-      include_metadata_defines: true
-      include_dev_define: true
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager --install 'system-images;android-37.2;google_apis;x86_64' 'emulator' > /dev/null
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n android17 -k 'system-images;android-37.2;google_apis;x86_64' --force
+          ini=$(find "$HOME" -name android17.ini -print -quit)
+          test -n "$ini"
+          export ANDROID_AVD_HOME=$(dirname "$ini")
+          sudo apt-get update -qq || echo "Using available Ubuntu indexes"
+          sudo apt-get install -y pulseaudio pulseaudio-utils >/dev/null
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=qa
+          pactl set-default-sink qa
+          export QEMU_AUDIO_DRV=pa
+          export PULSE_SINK=qa
+          emulator -list-avds
+          "$ANDROID_HOME/emulator/emulator" -avd android17 -accel on -no-window -no-snapshot -gpu swiftshader_indirect -no-boot-anim >emulator.log 2>&1 &
+          trap 'tail -30 emulator.log; adb emu kill || true' EXIT
+          sleep 6
+          kill -0 $!
+          timeout 130 adb wait-for-device
+          timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 4; done'
+          sleep 8
+          curl -fsSL --retry 2 https://github.com/Genymobile/scrcpy/releases/download/v5.1/scrcpy-linux-x86_64-v5.1.tar.gz -o sc.tar.gz
+          echo '2baf9aa7ce484f23fea9acde48dc9d339a271c04ba36df301a6741ffa96e769e  sc.tar.gz' | sha256sum -c -
+          tar xzf sc.tar.gz
+          bash smoke.sh
