@@ -209,7 +209,7 @@ OnlineHttpFetcher _plainDioFetcher() {
         ),
       );
       return _responseFromDio(response, asBytes: asBytes);
-    } on DioException catch (e) {
+    } on DioException catch (e) {print("CI_VOICE dio ${e.type}");
       final response = e.response;
       if (response != null) {
         return _responseFromDio(response, asBytes: asBytes);
@@ -711,7 +711,7 @@ class WiktionaryPronunciationSource implements OnlinePronunciationSource {
       headers: {"User-Agent": userAgent},
       asBytes: false,
     );
-    if (response.statusCode == 403 ||
+    print("CI_VOICE http ${response.statusCode}"); if (response.statusCode == 403 ||
         response.statusCode == 429 ||
         response.statusCode >= 500) {
       throw OnlinePronunciationTransientException(response.statusCode);
@@ -728,7 +728,7 @@ class WiktionaryPronunciationSource implements OnlinePronunciationSource {
         headers: {"User-Agent": userAgent},
         asBytes: false,
       );
-      if (response.statusCode == 403 ||
+      print("CI_VOICE http ${response.statusCode}"); if (response.statusCode == 403 ||
           response.statusCode == 429 ||
           response.statusCode >= 500) {
         throw OnlinePronunciationTransientException(response.statusCode);
@@ -741,7 +741,7 @@ class WiktionaryPronunciationSource implements OnlinePronunciationSource {
 
   Future<Uint8List?> _fetchBytes(Uri url) async {
     final response = await _fetcher(url, asBytes: true);
-    if (response.statusCode == 403 ||
+    print("CI_VOICE http ${response.statusCode}"); if (response.statusCode == 403 ||
         response.statusCode == 429 ||
         response.statusCode >= 500) {
       throw OnlinePronunciationTransientException(response.statusCode);

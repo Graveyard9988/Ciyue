@@ -410,7 +410,7 @@ class Settings extends ChangeNotifier {
         prefs.getBool("enableWritingCheckHistory") ?? true;
 
     ttsEngine = prefs.getString("ttsEngine");
-    ttsLanguage = prefs.getString("ttsLanguage");
+    ttsLanguage = "en-US";
     final ttsLanguageFavoritesString = prefs.getString("ttsLanguageFavorites");
     if (ttsLanguageFavoritesString != null) {
       try {
@@ -434,7 +434,7 @@ class Settings extends ChangeNotifier {
       orElse: () => PronunciationMode.packFirst,
     );
     wiktionaryPronunciationEnabled =
-        prefs.getBool("wiktionaryPronunciationEnabled") ?? false;
+        true;
     forvoPronunciationEnabled =
         prefs.getBool("forvoPronunciationEnabled") ?? false;
     wiktionaryPronunciationLanguage =
