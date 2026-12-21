@@ -20,14 +20,17 @@ class DictionaryDns {
   final DictionaryDnsMode mode;
   bool _closed = false;
   final Set<String> domains;
-  final _client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
+  final _clients = <HttpClient>{};
   final _pending = <String, Future<bool>>{};
   final _cache = <String, (DateTime, bool)>{};
   DateTime? _retry;
   bool get unavailable => _retry != null;
   void close() {
     _closed = true;
-    _client.close(force: true);
+    for (final client in _clients) {
+      client.close(force: true);
+    }
+    _clients.clear();
   }
 
   static const _ads = {
@@ -68,6 +71,8 @@ class DictionaryDns {
     final now = DateTime.now();
     final cached = _cache[host];
     if (cached != null && cached.$1.isAfter(now)) return cached.$2;
+    final pending = _pending[host];
+    if (pending != null) return pending;
     if ((_retry?.isAfter(now) ?? false) || _pending.length >= 24) return false;
     return _pending.putIfAbsent(
       host,
@@ -79,7 +84,7 @@ class DictionaryDns {
 
   Future<bool> _resolve(String host) async {
     try {
-      final result = await _query(host).timeout(const Duration(seconds: 3));
+      final result = await _query(host);
       if (_cache.length >= 256) _cache.remove(_cache.keys.first);
       _cache[host] = (DateTime.now().add(const Duration(minutes: 2)), result);
       _retry = null;
@@ -174,7 +179,19 @@ class DictionaryDns {
       1,
     ];
     if (mode == DictionaryDnsMode.udp) return _plainQuery(question);
-    final request = await _client.postUrl(
+    // Future.timeout alone leaves a stalled response stream alive.
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
+    _clients.add(client);
+    try {
+      return await _doh(client, question).timeout(const Duration(seconds: 3));
+    } finally {
+      _clients.remove(client);
+      client.close(force: true);
+    }
+  }
+
+  Future<bool> _doh(HttpClient client, List<int> question) async {
+    final request = await client.postUrl(
       Uri.https("dns.adguard-dns.com", "/dns-query"),
     );
     request.followRedirects = false;
@@ -201,7 +218,7 @@ bool dnsBlocked(List<int> data, List<int> question, {int id = 0}) {
   int u16(int i) => data[i] * 256 + data[i + 1];
   if (data.length < 12 + question.length ||
       u16(0) != id ||
-      (data[2] & 0x82) != 0x80 ||
+      (data[2] & 0xfa) != 0x80 ||
       u16(4) != 1 ||
       !List.generate(
         question.length,
@@ -219,6 +236,9 @@ bool dnsBlocked(List<int> data, List<int> question, {int id = 0}) {
       final size = data[i++];
       if (size == 0) break;
       if ((size & 192) == 192) {
+        if (i >= data.length) throw const FormatException();
+        final target = (size & 63) * 256 + data[i];
+        if (target < 12 || target >= i - 1) throw const FormatException();
         i++;
         break;
       }
@@ -229,9 +249,9 @@ bool dnsBlocked(List<int> data, List<int> question, {int id = 0}) {
     final type = u16(i), cls = u16(i + 2), size = u16(i + 8);
     i += 10;
     if (i + size > data.length) throw const FormatException();
+    if (type == 1 && cls == 1 && size != 4) throw const FormatException();
     if (type == 1 &&
         cls == 1 &&
-        size == 4 &&
         (u16(i) == 0 && u16(i + 2) == 0 ||
             u16(i) == 32512 && u16(i + 2) == 1)) {
       return true;
