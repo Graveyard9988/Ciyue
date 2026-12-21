@@ -7,7 +7,6 @@ object TextIntentUtils {
     fun extractText(intent: Intent?): String {
         val extras = intent?.extras
         val value = extras?.get(ColorDict.EXTRA_QUERY)
-            ?: extras?.get(android.app.SearchManager.QUERY)
             ?: extras?.get(Intent.EXTRA_PROCESS_TEXT)
             ?: extras?.get(Intent.EXTRA_TEXT)
             ?: return ""
