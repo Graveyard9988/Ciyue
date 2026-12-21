@@ -1,0 +1,37 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:ciyue/core/app_globals.dart' show prefs;
+import 'package:ciyue/src/generated/i18n/app_localizations.dart';
+import 'package:ciyue/ui/core/online_lookup.dart';
+import 'package:ciyue/models/lookup_tools.dart';
+import 'package:ciyue/services/dictionary_dns.dart';
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  prefs = await SharedPreferencesWithCache.create(cacheOptions: const SharedPreferencesWithCacheOptions());
+  await prefs.setString("dictionaryDnsMode","https");
+  final index=int.tryParse(WidgetsBinding.instance.platformDispatcher.defaultRouteName.substring(1))??prefs.getInt("liveIndex")??0; await prefs.setInt("liveIndex", (index+1)%12);
+  final key = GlobalKey<NavigatorState>();
+  runApp(MaterialApp(initialRoute:"/",builder:(_,child)=>MaterialUiCompatibilityBridge(child:child!),navigatorKey:key,localizationsDelegates: AppLocalizations.localizationsDelegates, supportedLocales: AppLocalizations.supportedLocales, locale: const Locale('fa'), home: const Scaffold()));
+  await Future.delayed(const Duration(seconds:2));
+  if(index==0) for(final mode in [DictionaryDnsMode.https, DictionaryDnsMode.udp]){
+    for(final name in ['example.org','google-analytics.com','ciyue-probe.invalid']){
+      final dns=DictionaryDns(mode:mode);
+      final b=await dns.blocked(name);
+      print('LIVE dns $mode $name blocked=$b unavailable=${dns.unavailable}');
+      dns.close();
+    }
+  }
+  for(final entry in onlineDictionaries('apple').entries.skip(index).take(1)) {
+    try{
+      final u=entry.value.host.startsWith('fa.')||entry.value.host.contains('vajehyab') ? onlineDictionaries('کتاب')[entry.key]! : entry.value;
+      final k=GlobalKey();
+      final nav=key.currentState!;
+      nav.push(MaterialPageRoute(builder:(_)=>OnlineLookup(key:k,uri:u)));
+      await Future.delayed(const Duration(seconds:3));
+      await probe(k.currentState!,u.host.contains('vajehyab'));
+      nav.pop();
+      await Future.delayed(const Duration(seconds:1));
+    }catch(e){print('LIVE exception $e');}
+  }
+  print('LIVE DONE');
+}

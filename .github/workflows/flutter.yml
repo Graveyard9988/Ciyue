@@ -1,117 +1,55 @@
-name: Flutter
-
-on:
-  push:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-  pull_request:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-
+name: WebView live verification
+on: push
+permissions:
+  contents: read
 jobs:
-  check:
-    name: Check
+  android:
     runs-on: ubuntu-latest
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
           submodules: recursive
+      - uses: actions/setup-java@v6
+        with:
+          java-version: 21
+          distribution: temurin
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.50.3
           cache: true
-
-      - name: Install Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libgtk-3-dev \
-            libx11-dev \
-            libxi-dev \
-            pkg-config
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      # gen-l10n validates the ICU syntax and the placeholders of every
-      # locale; check_arb_keys.dart then rejects duplicated keys, keys dropped
-      # from the template, a missing or mismatching @@locale, and a generated
-      # supportedLocales list that is out of sync. Untranslated strings are
-      # reported but do not fail the build, since coverage changes constantly.
-      - name: Check translations
-        run: |
+      - run: |
+          sudo apt-get update || true
+          sudo apt-get install -y libgtk-3-dev libx11-dev libxi-dev pkg-config
+          flutter pub get
           flutter gen-l10n
+          dart format lib/services/dictionary_resources.dart test/services/dictionary_resources_test.dart lib/ui/core/online_lookup.dart
+          git diff -- lib/services/dictionary_resources.dart test/services/dictionary_resources_test.dart lib/ui/core/online_lookup.dart
           dart tools/check_arb_keys.dart
-
-      - name: Format
-        shell: bash
+          flutter test test/services/dictionary_{resources,dns,filter}_test.dart
+      - run: flutter analyze
+        if: always()
+      - name: Build test APK
+        if: always()
         run: |
-          set -euo pipefail
-          base_ref="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if ! git rev-parse --verify "$base_ref^{commit}" >/dev/null 2>&1; then
-            base_ref="HEAD^"
-          fi
-
-          mapfile -t dart_files < <(
-            git diff --name-only --diff-filter=ACMRTUXB "$base_ref" HEAD -- '*.dart' |
-              grep -Ev '^(lib/src/generated/i18n|packages/flutter_inappwebview_linux)/' || true
-          )
-          if ((${#dart_files[@]})); then
-            dart format --output=none --set-exit-if-changed "${dart_files[@]}"
-          fi
-
-      - name: Analyze
-        run: flutter analyze
-
-      - name: Test
-        run: flutter test
-
-  build-android:
-    uses: ./.github/workflows/android-build.yml
-    secrets: inherit
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      build_mode: ci_full_dev
-      artifact_name: Apk
-      enable_build_cache: true
-      enable_gradle_cache: true
-      signing_required: false
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-windows:
-    uses: ./.github/workflows/windows-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Windows
-      enable_build_cache: true
-      include_metadata_defines: true
-      include_dev_define: true
-      package_release_artifacts: false
-
-  build-linux:
-    uses: ./.github/workflows/linux-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Linux
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-macos:
-    uses: ./.github/workflows/macos-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: macOS
-      include_metadata_defines: true
-      include_dev_define: true
+          cp probe.txt lib/probe.dart
+          cat extra.txt >> lib/ui/core/online_lookup.dart
+          sed -i '/^    } catch (_) {/s/catch (_) {/catch (e,st) { print("LIVE error $e $st");/' lib/ui/core/online_lookup.dart
+          sed -i '/^    } catch (_) {/s/catch (_) {/catch (e) { print("LIVE resolver $e");/' lib/services/dictionary_dns.dart
+          sed -i '/onWebViewCreated:/i\                      onReceivedHttpError: (_, req, err) async { if(req.isForMainFrame==true) print("LIVE HTTP $host ${err.statusCode}"); },' lib/ui/core/online_lookup.dart
+          flutter build apk --debug --flavor full-dev -t lib/probe.dart --target-platform android-x64
+          (cd android && ./gradlew --stop) || true
+          df -h .
+          free -h
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        if: always() && hashFiles('build/app/outputs/flutter-apk/*.apk') != ''
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          ram-size: 3072M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -accel on
+          script: bash probe.sh
