@@ -8,6 +8,9 @@
     "browser_extension",
     "web_ui"
   ],
+  "overrides": {
+    "domutils@^3.2.2>dom-serializer": "^3.1.2"
+  },
   "scripts": {
     "build": "bun --filter '*' build",
     "test": "bun --filter '*' test",
