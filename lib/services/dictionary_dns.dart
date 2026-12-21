@@ -62,8 +62,9 @@ class DictionaryDns {
         host.length > 253 ||
         InternetAddress.tryParse(host) != null ||
         host.endsWith(".local") ||
-        host.split(".").any((s) => !RegExp(r"^[a-z0-9-]{1,63}$").hasMatch(s)))
+        host.split(".").any((s) => !RegExp(r"^[a-z0-9-]{1,63}$").hasMatch(s))) {
       return false;
+    }
     final now = DateTime.now();
     final cached = _cache[host];
     if (cached != null && cached.$1.isAfter(now)) return cached.$2;
@@ -127,18 +128,23 @@ class DictionaryDns {
         0,
         ...question,
       ];
-      if (socket.send(packet, server, port) != packet.length)
+      if (socket.send(packet, server, port) != packet.length) {
         throw const SocketException("DNS send failed");
+      }
       final result = Completer<bool>();
       socket.listen(
         (event) {
           if (event != RawSocketEvent.read || result.isCompleted) return;
           final reply = socket.receive();
-          if (reply == null || reply.address != server || reply.port != port)
+          if (reply == null || reply.address != server || reply.port != port) {
             return;
+          }
           final data = reply.data;
-          if (data.length < 12 || data[0] != packet[0] || data[1] != packet[1])
+          if (data.length < 12 ||
+              data[0] != packet[0] ||
+              data[1] != packet[1]) {
             return;
+          }
           try {
             result.complete(dnsBlocked(data, question, id: id));
           } on FormatException {
@@ -180,8 +186,9 @@ class DictionaryDns {
     final response = await request.close();
     final data = <int>[];
     await for (final chunk in response) {
-      if (response.statusCode != 200 || data.length + chunk.length > 65535)
+      if (response.statusCode != 200 || data.length + chunk.length > 65535) {
         throw const FormatException();
+      }
       data.addAll(chunk);
     }
     return dnsBlocked(data, question);
@@ -225,8 +232,10 @@ bool dnsBlocked(List<int> data, List<int> question, {int id = 0}) {
     if (type == 1 &&
         cls == 1 &&
         size == 4 &&
-        (u16(i) == 0 && u16(i + 2) == 0 || u16(i) == 32512 && u16(i + 2) == 1))
+        (u16(i) == 0 && u16(i + 2) == 0 ||
+            u16(i) == 32512 && u16(i + 2) == 1)) {
       return true;
+    }
     i += size;
   }
   return false;
