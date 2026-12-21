@@ -58,6 +58,8 @@ jobs:
           SH
       - name: Android 17 KVM
         run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          yes | sdkmanager --licenses >/dev/null
           sdkmanager --install 'system-images;android-37.2;google_apis;x86_64' 'emulator' > /dev/null
           echo no | avdmanager create avd -n android17 -k 'system-images;android-37.2;google_apis;x86_64' --force
           "$ANDROID_HOME/emulator/emulator" -avd android17 -accel on -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim >emulator.log 2>&1 &
@@ -66,3 +68,12 @@ jobs:
           timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 4; done'
           sleep 8
           bash smoke.sh
+          pkg=org.eu.mumulhl.ciyue.full.dev
+          adb shell cmd locale set-app-locales "$pkg" --user 0 --locales fa-IR
+          adb shell am force-stop "$pkg"
+          adb shell am start -W -n "$pkg/org.eu.mumulhl.ciyue.MainActivity"
+          sleep 12
+          adb shell uiautomator dump /sdcard/rtl.xml
+          adb exec-out cat /sdcard/rtl.xml > rtl.xml
+          grep -q 'خانه' rtl.xml
+          echo 'PASS Persian home'
