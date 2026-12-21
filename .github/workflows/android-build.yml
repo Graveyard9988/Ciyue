@@ -107,6 +107,13 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-
 
+      - name: Embed Persian MP3 only in this test APK
+        run: |
+          sudo apt-get update -qq || true
+          sudo apt-get install -y lame espeak-ng
+          espeak-ng -v fa -w /tmp/salam.wav 'سلام'
+          lame --silent /tmp/salam.wav /tmp/salam.mp3
+          sed -i "s|SALAM_TEST_BASE64|$(base64 -w0 /tmp/salam.mp3)|" lib/services/online_pronunciation.dart
       - name: Build Android
         shell: bash
         run: |

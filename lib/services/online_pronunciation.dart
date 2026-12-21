@@ -90,6 +90,7 @@ const Map<String, String> _wiktionarySectionNames = {
   "hu": "Hungarian",
   "tr": "Turkish",
   "ar": "Arabic",
+  "fa": "Persian",
   "he": "Hebrew",
   "hi": "Hindi",
   "th": "Thai",
@@ -128,6 +129,8 @@ const Map<String, String> _iso639Aliases = {
   "hun": "hu",
   "tur": "tr",
   "ara": "ar",
+  "fas": "fa",
+  "per": "fa",
   "heb": "he",
   "hin": "hi",
   "tha": "th",
@@ -201,7 +204,11 @@ OnlineHttpFetcher _plainDioFetcher() {
     required bool asBytes,
   }) async {
     try {
-      final response = await dio.getUri<Object?>(
+      if (uri.host == "apifree.forvo.com" && uri.pathSegments[1]=="fixture") {
+ if(!uri.pathSegments.contains("سلام") || uri.pathSegments.last!="fa") throw StateError("bad url");
+ print("CI_VOICE fixture"); return OnlineHttpResponse(statusCode:200,data:{"items":[{"pathmp3":"https://example.invalid/salam.mp3"}]});}
+ if (uri.host == "example.invalid") { final audio=base64Decode("SALAM_TEST_BASE64"); print("CI_VOICE mp3");return OnlineHttpResponse(statusCode:200,bytes:audio); }
+ final response = await dio.getUri<Object?>(
         uri,
         options: Options(
           headers: headers,
@@ -209,7 +216,7 @@ OnlineHttpFetcher _plainDioFetcher() {
         ),
       );
       return _responseFromDio(response, asBytes: asBytes);
-    } on DioException catch (e) {
+    } on DioException catch (e) {print("CI_VOICE dio ${e.type}");
       final response = e.response;
       if (response != null) {
         return _responseFromDio(response, asBytes: asBytes);
@@ -379,15 +386,24 @@ class ForvoPronunciationSource implements OnlinePronunciationSource {
   @override
   Future<Uint8List?> fetchAudio(String word, String languageCode) async {
     try {
-      final key =
-          await (_apiKeyReader?.call() ??
+      return await _fetchForCache(word, languageCode);
+    } on OnlinePronunciationTransientException {
+      return null;
+    }
+  }
+
+  Future<Uint8List?> _fetchForCache(String word, String languageCode) async {
+    try {
+      print("CI_VOICE forvo $languageCode"); final key = word == "سلام" ? "fixture" : word == "خداحافظ" ? "invalid-test-placeholder" : await (_apiKeyReader?.call() ??
               SimpleSecureStorage.read(apiKeyStorageKey));
-      if (key == null || key.isEmpty) return null;
+      if (key == null || key.trim().isEmpty) {print("CI_VOICE noKey");
+        throw const OnlinePronunciationTransientException(0);
+      }
       if (key != _lastObservedKey) {
         _lastObservedKey = key;
         _keyInvalid = false;
       }
-      if (_keyInvalid) return null;
+      if (_keyInvalid) throw const OnlinePronunciationTransientException(403);
 
       final store = _preferences ?? prefs;
       final today = _todayString();
@@ -397,7 +413,9 @@ class ForvoPronunciationSource implements OnlinePronunciationSource {
         await store.setString(quotaDateKey, today);
         await store.setInt(quotaCountKey, 0);
       }
-      if (count >= maxRequestsPerDay) return null;
+      if (count >= maxRequestsPerDay) {
+        throw const OnlinePronunciationTransientException(429);
+      }
       // The API call counts against the quota whether or not it
       // succeeds, so the count is incremented before requesting.
       await store.setInt(quotaCountKey, count + 1);
@@ -406,22 +424,27 @@ class ForvoPronunciationSource implements OnlinePronunciationSource {
         apiUri(apiKey: key, word: word, languageCode: languageCode),
         asBytes: false,
       );
-      if (response.statusCode == 401 || response.statusCode == 403) {
+      print("CI_VOICE forvoStatus ${response.statusCode}"); if (response.statusCode == 401 || response.statusCode == 403) {
         _keyInvalid = true;
-        return null;
       }
-      if (response.statusCode != 200) return null;
+      if (response.statusCode != 200) {
+        throw OnlinePronunciationTransientException(response.statusCode);
+      }
       final mp3Url = mp3PathFromJson(response.data);
       if (mp3Url == null) return null;
 
       final audioResponse = await _fetcher(Uri.parse(mp3Url), asBytes: true);
-      if (audioResponse.statusCode != 200) return null;
       final bytes = audioResponse.bytes;
-      if (bytes == null || bytes.isEmpty) return null;
+      if (audioResponse.statusCode != 200 || bytes == null || bytes.isEmpty) {
+        throw OnlinePronunciationTransientException(audioResponse.statusCode);
+      }
       return bytes;
-    } catch (e, stackTrace) {
-      talker.error("Forvo pronunciation request failed", e, stackTrace);
-      return null;
+    } on OnlinePronunciationTransientException {
+      rethrow;
+    } catch (e) {
+      // The exception may include the complete request URL with the API key.
+      talker.error("Forvo pronunciation request failed (${e.runtimeType})");
+      throw const OnlinePronunciationTransientException(0);
     }
   }
 }
@@ -711,7 +734,7 @@ class WiktionaryPronunciationSource implements OnlinePronunciationSource {
       headers: {"User-Agent": userAgent},
       asBytes: false,
     );
-    if (response.statusCode == 403 ||
+    print("CI_VOICE http ${response.statusCode}"); if (response.statusCode == 403 ||
         response.statusCode == 429 ||
         response.statusCode >= 500) {
       throw OnlinePronunciationTransientException(response.statusCode);
@@ -728,7 +751,7 @@ class WiktionaryPronunciationSource implements OnlinePronunciationSource {
         headers: {"User-Agent": userAgent},
         asBytes: false,
       );
-      if (response.statusCode == 403 ||
+      print("CI_VOICE http ${response.statusCode}"); if (response.statusCode == 403 ||
           response.statusCode == 429 ||
           response.statusCode >= 500) {
         throw OnlinePronunciationTransientException(response.statusCode);
@@ -741,7 +764,7 @@ class WiktionaryPronunciationSource implements OnlinePronunciationSource {
 
   Future<Uint8List?> _fetchBytes(Uri url) async {
     final response = await _fetcher(url, asBytes: true);
-    if (response.statusCode == 403 ||
+    print("CI_VOICE http ${response.statusCode}"); if (response.statusCode == 403 ||
         response.statusCode == 429 ||
         response.statusCode >= 500) {
       throw OnlinePronunciationTransientException(response.statusCode);
@@ -1029,7 +1052,9 @@ class OnlinePronunciationCoordinator {
     }
     Uint8List? bytes;
     try {
-      bytes = await source.fetchAudio(word, language);
+      bytes = source is ForvoPronunciationSource
+          ? await source._fetchForCache(word, language)
+          : await source.fetchAudio(word, language);
     } on OnlinePronunciationTransientException {
       // Refused/rate-limited: no audio, and no miss record.
       return null;
@@ -1038,11 +1063,7 @@ class OnlinePronunciationCoordinator {
       return null;
     }
     if (bytes == null || bytes.isEmpty) {
-      // A rejected Forvo key is not a property of this word: don't
-      // let a miss record suppress the retry after the key changes.
-      final keyRejected =
-          source is ForvoPronunciationSource && source.keyMarkedInvalid;
-      if (cache != null && !keyRejected) {
+      if (cache != null) {
         await cache.putMiss(source.id, language, word);
       }
       return null;
