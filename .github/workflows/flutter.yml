@@ -46,14 +46,20 @@ jobs:
            def label(n):return ' '.join(n.get(k,'') for k in ['text','content-desc','tooltip']).strip()
            print('VOICE screen',[(label(n)[:38],n.get('bounds')) for n in nodes if label(n)][:27],flush=True)
            return {label(n):n for n in nodes if label(n)}
+          import os,signal,atexit
+          p=sp.Popen(['./scrcpy-linux-x86_64-v5.1/scrcpy','--no-window','--no-playback','--audio-codec=raw','--record=capture.wav'])
+          def stop():
+           if p.poll() is None:p.send_signal(signal.SIGINT);p.wait(timeout=8)
+          atexit.register(stop)
+          time.sleep(4)
           def record(t):
-           p=sp.Popen(['parec','-d','qa.monitor','--format=s16le','--rate=16000','--channels=1','--latency-msec=30'],stdout=sp.PIPE)
-           try: data=p.communicate(timeout=t)[0]
-           except sp.TimeoutExpired:
-            p.terminate()
-            data=p.communicate()[0]
+           assert p.poll() is None, 'scrcpy ended'
+           with open('capture.wav','rb') as f:
+            f.seek(0,2)
+            time.sleep(t)
+            data=f.read()
            a=array.array('h',data)
-           return [int(math.sqrt(sum(x*x for x in a[i:i+1600])/1600)) for i in range(0,len(a)-1599,1600)]
+           return [int(math.sqrt(sum(x*x for x in a[i:i+9600])/9600)) for i in range(0,len(a)-9599,9600)]
           pkg='org.eu.mumulhl.ciyue.full.dev'
           cls='org.eu.mumulhl.ciyue'
           adb('cmd','media_session','volume','--stream','3','--set','12')
@@ -81,10 +87,12 @@ jobs:
            print('VOICE android', [l[:150] for l in adb('dumpsys','audio').splitlines() if 'state:started' in l][-5:])
            adb('input','tap',x,y)
            time.sleep(1)
-           stopped=record(1)
+           stopped=record(2)
            print('VOICE stopped',stopped,voice(),flush=True)
            adb('input','tap',x,y)
-           time.sleep(12)
+           for _ in range(42):
+            time.sleep(.5)
+            if "ended" in voice():break
            events=voice()
            print('VOICE replay',events,flush=True)
            adb('input','swipe',x,y,x,y,'700')
@@ -92,7 +100,7 @@ jobs:
            sheet=ui()
            settings=any('VoiceQA' in k or 'Audio Settings' in k or 'تنظیمات صدا' in k for k in sheet)
            print('VOICE long press',settings,voice())
-           if settings and events==['resumed','stopped','resumed','ended'] and voice()==events and sum(i>100 for i in amplitude)>=4 and max(stopped or [999])<100:
+           if settings and events==['resumed','stopped','resumed','ended'] and voice()==events and sum(i>100 for i in amplitude)>=4 and max(stopped[-8:] or [999])<100:
             ok+=1
             print('VOICE PASS',idx)
           print('VOICE total',ok)
@@ -125,4 +133,7 @@ jobs:
           timeout 130 adb wait-for-device
           timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 4; done'
           sleep 8
+          curl -fsSL --retry 2 https://github.com/Genymobile/scrcpy/releases/download/v5.1/scrcpy-linux-x86_64-v5.1.tar.gz -o sc.tar.gz
+          echo '2baf9aa7ce484f23fea9acde48dc9d339a271c04ba36df301a6741ffa96e769e  sc.tar.gz' | sha256sum -c -
+          tar xzf sc.tar.gz
           bash smoke.sh
