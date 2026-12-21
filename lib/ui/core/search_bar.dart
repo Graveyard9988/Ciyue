@@ -875,9 +875,10 @@ class _WordSearchBarWithSuggestionsState
               PopupMenuItem(value: site.value, child: Text(site.key)),
           ],
           onSelected: (uri) async {
+            if (!mounted) return;
             try {
               if (Platform.isAndroid) {
-                await Navigator.of(context).push<void>(
+                await Navigator.of(this.context).push<void>(
                   MaterialPageRoute(builder: (_) => OnlineLookup(uri: uri)),
                 );
                 return;
@@ -889,7 +890,7 @@ class _WordSearchBarWithSuggestionsState
               // No external browser is available.
             }
             if (mounted) {
-              ScaffoldMessenger.maybeOf(context)
+              ScaffoldMessenger.maybeOf(this.context)
                   ?.showSnackBar(SnackBar(content: Text(l10n.error)));
             }
           },

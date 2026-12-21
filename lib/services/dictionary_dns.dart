@@ -68,6 +68,8 @@ class DictionaryDns {
     final now = DateTime.now();
     final cached = _cache[host];
     if (cached != null && cached.$1.isAfter(now)) return cached.$2;
+    final pending = _pending[host];
+    if (pending != null) return pending;
     if ((_retry?.isAfter(now) ?? false) || _pending.length >= 24) return false;
     return _pending.putIfAbsent(
       host,
