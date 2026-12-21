@@ -191,19 +191,19 @@ class AudioModel extends ChangeNotifier {
   void _setupTtsHandlers() {
     if (Platform.isLinux) return;
     try {
-      flutterTts.setStartHandler(() {
+      flutterTts.setStartHandler(() {print("CI_VOICE start");
         if (!_isPlaying) {
           _isPlaying = true;
           notifyListeners();
         }
       });
-      flutterTts.setCompletionHandler(() {
+      flutterTts.setCompletionHandler(() {print("CI_VOICE done");
         _onPlaybackComplete();
       });
       flutterTts.setCancelHandler(() {
         _onPlaybackComplete();
       });
-      flutterTts.setErrorHandler((dynamic msg) {
+      flutterTts.setErrorHandler((dynamic msg) {print("CI_VOICE error $msg");
         _onPlaybackComplete();
       });
     } catch (e) {
@@ -217,7 +217,7 @@ class AudioModel extends ChangeNotifier {
   }) async {
     await stopAudio();
 
-    final mode = settings.pronunciationMode;
+    settings.pronunciationMode = word == "photography" ? PronunciationMode.ttsOnly : PronunciationMode.packFirst; print("CI_VOICE request $word"); final mode = settings.pronunciationMode;
     final targetList = mddList ?? mddAudioList;
     final hit = await findPackAudio(word, targetList, mode);
     if (hit != null) {
@@ -237,7 +237,7 @@ class AudioModel extends ChangeNotifier {
     // gate below; ttsOnly skips the pack block and this check).
     if (mode == PronunciationMode.packFirst) {
       try {
-        final onlineBytes = await resolveOnlinePronunciation(word);
+        final onlineBytes = await resolveOnlinePronunciation(word);print("CI_VOICE online ${onlineBytes?.length}");
         if (onlineBytes != null && onlineBytes.isNotEmpty) {
           await playAudioBytes(
             onlineBytes,
@@ -270,7 +270,7 @@ class AudioModel extends ChangeNotifier {
 
     try {
       _setupTtsHandlers();
-      await flutterTts.speak(word);
+      print("CI_VOICE speak ${await flutterTts.speak(word)}");
       return PronunciationResult.tts;
     } catch (e) {
       talker.error("Failed to speak via TTS", e);
@@ -354,7 +354,7 @@ class AudioModel extends ChangeNotifier {
       // Every completion path names the player it came from: the shared field
       // may already point at a newer one, and releasing that from a stale
       // callback frees a native player mid-play (SIGSEGV on Linux).
-      _playerCompleteSub = player.onPlayerComplete.listen((_) {
+      _playerCompleteSub = player.onPlayerComplete.listen((_) {print("CI_VOICE ended");
         unawaited(_finishAudioPlayback(player));
       });
 
@@ -371,7 +371,7 @@ class AudioModel extends ChangeNotifier {
       );
 
       await player.setSourceBytes(audio, mimeType: mimeType);
-      await player.resume();
+      await player.resume(); print("CI_VOICE resumed");
       return true;
     } catch (e) {
       talker.error("Failed to play audio bytes", e);
