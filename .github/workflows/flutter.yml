@@ -14,7 +14,7 @@ jobs:
       - uses: actions/download-artifact@v5
         with:
           name: Apk
-          run-id: 50797900517
+          run-id: 50799111230
           github-token: ${{ github.token }}
       - name: Prepare test APK and KVM
         run: |
@@ -61,10 +61,18 @@ jobs:
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           yes | sdkmanager --licenses >/dev/null
           sdkmanager --install 'system-images;android-37.2;google_apis;x86_64' 'emulator' > /dev/null
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd -n android17 -k 'system-images;android-37.2;google_apis;x86_64' --force
+          ini=$(find "$HOME" -name android17.ini -print -quit)
+          test -n "$ini"
+          export ANDROID_AVD_HOME=$(dirname "$ini")
+          emulator -list-avds
           "$ANDROID_HOME/emulator/emulator" -avd android17 -accel on -no-window -no-snapshot -gpu swiftshader_indirect -noaudio -no-boot-anim >emulator.log 2>&1 &
           trap 'tail -30 emulator.log; adb emu kill || true' EXIT
-          timeout 200 adb wait-for-device
+          sleep 6
+          kill -0 $!
+          timeout 130 adb wait-for-device
           timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 4; done'
           sleep 8
           bash smoke.sh
