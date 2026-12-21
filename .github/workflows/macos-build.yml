@@ -45,12 +45,15 @@ jobs:
         run: flutter pub get
 
       - name: Build macOS
+        env:
+          INCLUDE_DEV_DEFINE: ${{ inputs.include_dev_define }}
+          INCLUDE_METADATA_DEFINES: ${{ inputs.include_metadata_defines }}
         run: |
           extra_args=()
-          if [[ "${{ inputs.include_dev_define }}" == "true" ]]; then
+          if [[ "$INCLUDE_DEV_DEFINE" == "true" ]]; then
             extra_args+=("--dart-define=DEV=true")
           fi
-          if [[ "${{ inputs.include_metadata_defines }}" == "true" ]]; then
+          if [[ "$INCLUDE_METADATA_DEFINES" == "true" ]]; then
             hash=$(git rev-parse --short=7 HEAD)
             timestamp=$(date +%s)
             extra_args+=("--dart-define=GIT_COMMIT_HASH=$hash" "--dart-define=BUILD_TIMESTAMP=$timestamp")
