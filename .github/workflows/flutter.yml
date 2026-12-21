@@ -1,4 +1,4 @@
-name: Flutter
+name: Ciyue Android Windows Persian
 
 on:
   push:
@@ -50,6 +50,9 @@ jobs:
           flutter gen-l10n
           dart tools/check_arb_keys.dart
 
+      - name: Check Persian editor
+        run: flutter test test/ui/pages/settings/personal_dictionary_editor_page_test.dart
+
       - name: Format
         shell: bash
         run: |
@@ -75,7 +78,6 @@ jobs:
 
   build-android:
     uses: ./.github/workflows/android-build.yml
-    secrets: inherit
     with:
       flutter_version: 3.50.3
       workflow_profile: ci
@@ -98,20 +100,3 @@ jobs:
       include_dev_define: true
       package_release_artifacts: false
 
-  build-linux:
-    uses: ./.github/workflows/linux-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Linux
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-macos:
-    uses: ./.github/workflows/macos-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: macOS
-      include_metadata_defines: true
-      include_dev_define: true

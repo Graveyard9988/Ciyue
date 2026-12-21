@@ -227,3 +227,7 @@ jobs:
           name: ${{ inputs.artifact_name }}
           path: build/app/outputs/flutter-apk/ciyue-*-full.apk
           if-no-files-found: error
+
+      - name: Test Android text intents and OCR
+        working-directory: android
+        run: ./gradlew :app:testCommonDebugUnitTest
