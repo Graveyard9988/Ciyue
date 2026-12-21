@@ -191,19 +191,19 @@ class AudioModel extends ChangeNotifier {
   void _setupTtsHandlers() {
     if (Platform.isLinux) return;
     try {
-      flutterTts.setStartHandler(() {
+      flutterTts.setStartHandler(() {qa("start");
         if (!_isPlaying) {
           _isPlaying = true;
           notifyListeners();
         }
       });
-      flutterTts.setCompletionHandler(() {
+      flutterTts.setCompletionHandler(() {qa("done");
         _onPlaybackComplete();
       });
       flutterTts.setCancelHandler(() {
         _onPlaybackComplete();
       });
-      flutterTts.setErrorHandler((dynamic msg) {
+      flutterTts.setErrorHandler((dynamic msg) {qa("error $msg");
         _onPlaybackComplete();
       });
     } catch (e) {
@@ -217,7 +217,7 @@ class AudioModel extends ChangeNotifier {
   }) async {
     await stopAudio();
 
-    final mode = settings.pronunciationMode;
+    qa("request $word");final mode = settings.pronunciationMode;
     final targetList = mddList ?? mddAudioList;
     final hit = await findPackAudio(word, targetList, mode);
     if (hit != null) {
@@ -237,7 +237,7 @@ class AudioModel extends ChangeNotifier {
     // gate below; ttsOnly skips the pack block and this check).
     if (mode == PronunciationMode.packFirst) {
       try {
-        final onlineBytes = await resolveOnlinePronunciation(word);
+        final onlineBytes = await resolveOnlinePronunciation(word);qa("online ${onlineBytes?.length}");
         if (onlineBytes != null && onlineBytes.isNotEmpty) {
           final played = await playAudioBytes(
             onlineBytes,
@@ -270,7 +270,7 @@ class AudioModel extends ChangeNotifier {
 
     try {
       _setupTtsHandlers();
-      final result = await flutterTts.speak(word);
+      final result = await flutterTts.speak(word); qa("speak $result");
       if (Platform.isAndroid && result == 0) {
         _onPlaybackComplete();
         return PronunciationResult.unavailable;
@@ -358,7 +358,7 @@ class AudioModel extends ChangeNotifier {
       // Every completion path names the player it came from: the shared field
       // may already point at a newer one, and releasing that from a stale
       // callback frees a native player mid-play (SIGSEGV on Linux).
-      _playerCompleteSub = player.onPlayerComplete.listen((_) {
+      _playerCompleteSub = player.onPlayerComplete.listen((_) {qa("ended");
         unawaited(_finishAudioPlayback(player));
       });
 
@@ -375,10 +375,10 @@ class AudioModel extends ChangeNotifier {
       );
 
       await player.setSourceBytes(audio, mimeType: mimeType);
-      await player.resume();
+      await player.resume(); qa("resumed");
       return true;
     } catch (e) {
-      talker.error("Failed to play audio bytes", e);
+      qa("failed $e");talker.error("Failed to play audio bytes", e);
       // The failed player is usually still mid-prepare on the native side (an
       // undecodable format never reaches prepared and times out after 30s).
       // Releasing it without waiting for that to unwind was the old
@@ -537,3 +537,5 @@ class AudioModel extends ChangeNotifier {
     super.dispose();
   }
 }
+
+void qa(String v) => File(Platform.environment["QA_FILE"]!).writeAsStringSync("$v\n",mode: FileMode.append,flush:true);

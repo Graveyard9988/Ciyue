@@ -1,3 +1,4 @@
+import "dart:io";
 import "dart:async";
 
 import "package:ciyue/core/app_globals.dart";
@@ -130,7 +131,7 @@ Future<void> playWordPronunciation(BuildContext context, String word) async {
   if (audioModel.isWordPlaying(word)) {
     await audioModel.stopAudio();
   } else {
-    final result = await audioModel.playWord(word);
+    final result = await audioModel.playWord(word);File(Platform.environment["QA_FILE"]!).writeAsStringSync("result $result\n",mode: FileMode.append);
     if (result == PronunciationResult.unavailable && context.mounted) {
       await ToastService.show(
         AppLocalizations.of(context)!.pronunciationUnavailable,
@@ -391,6 +392,7 @@ class _WordPronounceIconButtonState
     final locale = AppLocalizations.of(context)!;
     final audioModel = ref.watch(audioModelProvider);
     final isPlaying = audioModel.isWordPlaying(widget.word);
+WidgetsBinding.instance.addPostFrameCallback((_){if(!mounted)return;final box=context.findRenderObject() as RenderBox;final center=box.localToGlobal(box.size.center(Offset.zero))*View.of(context).devicePixelRatio;File(Platform.environment["QA_FILE"]!).writeAsStringSync("button ${center.dx.round()} ${center.dy.round()} ${widget.word} $isPlaying\n",mode: FileMode.append);});
     final colorScheme = Theme.of(context).colorScheme;
 
     return LongPressDetector(

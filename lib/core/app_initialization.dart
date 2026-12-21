@@ -368,7 +368,7 @@ Future<void> initApp({bool isFloatingWindow = false}) async {
         await flutterTts.setEngine(settings.ttsEngine!);
       }
       if (settings.ttsLanguage != null) {
-        await flutterTts.setLanguage(settings.ttsLanguage!);
+        final selected=await flutterTts.setLanguage(settings.ttsLanguage!);File(Platform.environment["QA_FILE"]!).writeAsStringSync("language $selected\n",mode: FileMode.append);
       }
       await flutterTts.setSpeechRate(settings.ttsSpeechRate);
       await flutterTts.setPitch(settings.ttsPitch);
