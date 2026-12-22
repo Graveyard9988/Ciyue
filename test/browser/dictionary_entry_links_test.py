@@ -81,6 +81,22 @@ class DictionaryEntryLinksTest(unittest.TestCase):
         self.targets = []
         self.cdp.on("Page.frameRequestedNavigation", lambda e: self.targets.append(e["url"]))
 
+    def test_persian_tap_is_opt_in_and_ignores_buttons(self):
+        for enabled in (False, True):
+            self.page.close()
+            source = script(use_bridge=True)
+            if enabled:
+                source = source.replace("var __CIYUE_TAP__ = false;", "var __CIYUE_TAP__ = true;")
+            self._open_page(BRIDGE_STUB + source)
+            self.page.evaluate("document.body.innerHTML = '<button>واژه</button><span>می‌رَوَم</span>'")
+            self.page.locator("button").click()
+            self.page.locator("span").click()
+            calls = self.page.evaluate("window.__ciyueCalls")
+            self.assertEqual(len(calls), int(enabled))
+            if enabled:
+                self.assertEqual(calls[0][0], "openEntry")
+                self.assertEqual(json.loads(calls[0][1])["word"], "می‌رَوَم")
+
     def tearDown(self):
         self.page.close()
 
@@ -126,6 +142,26 @@ class DictionaryEntryLinksTest(unittest.TestCase):
         return self.target_of(self.click(href, markup, keyboard))
 
     # --- #725: the displayed text is not the lookup key -----------------------
+
+    def test_new_tab_fallback_preserves_case_and_punctuation(self):
+        self.page.evaluate("""() => {
+            document.body.innerHTML = '<a href="entry://Haus:سلام/Ab">link</a>';
+        }""")
+        self.page.locator("a").click(modifiers=["Control"])
+        self.assertTrue(self.targets)
+        prefix = "ciyue-open-new-tab://localhost/?word="
+        self.assertTrue(self.targets[-1].startswith(prefix), self.targets[-1])
+        self.assertEqual(unquote(self.targets[-1][len(prefix):]), "Haus:سلام/Ab")
+
+    def test_middle_click_preserves_dot_words_and_ignores_local_anchors(self):
+        for word in (".", "..", "#section"):
+            self.targets.clear()
+            self.page.evaluate("w => document.body.innerHTML = '<a href=\"entry://' + w + '\">link</a>'", word)
+            self.page.locator("a").click(button="middle")
+            if word == "#section":
+                self.assertFalse(self.targets)
+            else:
+                self.assertEqual(unquote(self.targets[-1]), "ciyue-open-new-tab://localhost/?word=" + word)
 
     def test_issue_725_targets(self):
         # Minimal links from the three supplied MDX files. The visible text is
