@@ -1,19 +1,6 @@
 name: Flutter
 
-on:
-  push:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-  pull_request:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-
+on: push
 jobs:
   build-macos:
     uses: ./.github/workflows/macos-build.yml
