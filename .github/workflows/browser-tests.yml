@@ -10,24 +10,9 @@ name: Browser
 # check, drop the filters: a required check that never runs leaves the pull
 # request waiting forever.
 
-on:
-  push:
-    paths:
-      - "lib/ui/core/word_display/entry_link_script.dart"
-      - "lib/services/web_server_service.dart"
-      - "frontend/shared/src/utils/entry.ts"
-      - "test/browser/**"
-      - "justfile"
-      - ".github/workflows/browser-tests.yml"
-  pull_request:
-    paths:
-      - "lib/ui/core/word_display/entry_link_script.dart"
-      - "lib/services/web_server_service.dart"
-      - "frontend/shared/src/utils/entry.ts"
-      - "test/browser/**"
-      - "justfile"
-      - ".github/workflows/browser-tests.yml"
-
+on: push
+permissions:
+  contents: read
 jobs:
   links:
     name: Links
