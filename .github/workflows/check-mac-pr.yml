@@ -6,29 +6,42 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-26
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - pr: 965
-            ref: 66d9b795ce87b37ef9d0308825855e13ffeaa599
-          - pr: 966
-            ref: 81752dd0068de8276f6aa51193cb64485445ee37
+    runs-on: macos-15
     steps:
-      - uses: actions/checkout@v7
-        with:
-          repository: mumu-lhl/Ciyue
-          ref: ${{ matrix.ref }}
-          persist-credentials: false
-          submodules: recursive
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.50.3
-      - run: flutter pub get
-      - run: flutter build macos --release --dart-define=DEV=true --dart-define=GIT_COMMIT_HASH=$(git rev-parse --short=7 HEAD) --dart-define=BUILD_TIMESTAMP=$(date +%s)
-      - run: |
+      - uses: actions/checkout@v7
+        with:
+          repository: mumu-lhl/Ciyue
+          ref: 66d9b795ce87b37ef9d0308825855e13ffeaa599
+          submodules: recursive
+          persist-credentials: false
+          path: pr965
+      - name: Verify PR 965
+        working-directory: pr965
+        run: |
+          flutter pub get
+          flutter build macos --release --dart-define=DEV=true --dart-define=GIT_COMMIT_HASH=$(git rev-parse --short=7 HEAD) --dart-define=BUILD_TIMESTAMP=$(date +%s)
           app="$(find build/macos/Build/Products -maxdepth 2 -type d -name Ciyue.app -print -quit)"
           test -d "$app"
           codesign --verify --deep "$app"
           codesign -dv "$app" 2>&1 | grep -E 'Signature|Identifier='
+          rm -rf build/macos
+      - uses: actions/checkout@v7
+        with:
+          repository: mumu-lhl/Ciyue
+          ref: 81752dd0068de8276f6aa51193cb64485445ee37
+          submodules: recursive
+          persist-credentials: false
+          path: pr966
+      - name: Verify PR 966
+        working-directory: pr966
+        run: |
+          flutter pub get
+          flutter build macos --release --dart-define=DEV=true --dart-define=GIT_COMMIT_HASH=$(git rev-parse --short=7 HEAD) --dart-define=BUILD_TIMESTAMP=$(date +%s)
+          app="$(find build/macos/Build/Products -maxdepth 2 -type d -name Ciyue.app -print -quit)"
+          test -d "$app"
+          codesign --verify --deep "$app"
+          codesign -dv "$app" 2>&1 | grep -E 'Signature|Identifier='
+          rm -rf build/macos
