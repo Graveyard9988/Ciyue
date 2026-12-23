@@ -30,7 +30,7 @@ on:
 jobs:
   build-macos:
     name: Build macOS (${{ inputs.workflow_profile }})
-    runs-on: ${{ inputs.workflow_profile == 'ci' && !inputs.package_release_artifacts && 'macos-26' || 'macos-15' }}
+    runs-on: macos-15
     steps:
       # The default macOS 26 SDK rejects the presentationAnchor availability
       # in flutter_inappwebview_macos 1.2.0-beta.3. Revisit after upgrading it.
