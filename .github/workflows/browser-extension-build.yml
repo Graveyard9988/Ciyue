@@ -30,10 +30,12 @@ jobs:
 
       - name: Build and package browser extension (Chrome & Firefox)
         shell: bash
+        env:
+          WORKFLOW_PROFILE: ${{ inputs.workflow_profile }}
         run: |
           set -euxo pipefail
 
-          if [[ "${{ inputs.workflow_profile }}" == "release" ]]; then
+          if [[ "$WORKFLOW_PROFILE" == "release" ]]; then
             version_with_build="$(grep -m1 '^version:' pubspec.yaml | cut -d: -f2- | sed 's/[[:space:]\"]//g')"
             version="${version_with_build%%+*}"
             if [[ -n "$version" ]]; then
