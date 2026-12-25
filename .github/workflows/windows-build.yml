@@ -190,12 +190,15 @@ jobs:
 
       - name: Build Windows
         shell: pwsh
+        env:
+          INCLUDE_DEV_DEFINE: ${{ inputs.include_dev_define }}
+          INCLUDE_METADATA_DEFINES: ${{ inputs.include_metadata_defines }}
         run: |
           $extraArgs = @()
-          if ("${{ inputs.include_dev_define }}" -eq "true") {
+          if ("$env:INCLUDE_DEV_DEFINE" -eq "true") {
             $extraArgs += "--dart-define=DEV=true"
           }
-          if ("${{ inputs.include_metadata_defines }}" -eq "true") {
+          if ("$env:INCLUDE_METADATA_DEFINES" -eq "true") {
             $hash = git rev-parse --short HEAD
             $timestamp = [int64](((Get-Date).ToUniversalTime()) - (Get-Date "1970-01-01")).TotalSeconds
             $extraArgs += "--dart-define=GIT_COMMIT_HASH=$hash"
