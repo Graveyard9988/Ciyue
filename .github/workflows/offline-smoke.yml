@@ -73,11 +73,21 @@ jobs:
             ls -l /dev/kvm
             ls "$ANDROID_HOME/system-images" || true
             timeout 240 sdkmanager "system-images;android-33;google_apis;x86_64"
-            echo no | timeout 60 avdmanager create avd -n ci -k "system-images;android-33;google_apis;x86_64" --force
+            export ANDROID_AVD_HOME="$HOME/.android/avd"
+            export ANDROID_USER_HOME="$HOME/.android"
+            export ANDROID_EMULATOR_HOME="$HOME/.android"
+            mkdir -p "$ANDROID_AVD_HOME"
+            echo no | timeout 60 avdmanager create avd -n ci -p "$ANDROID_AVD_HOME/ci.avd" -k "system-images;android-33;google_apis;x86_64" --force
+            ls -al "$ANDROID_AVD_HOME"
+            test -s "$ANDROID_AVD_HOME/ci.avd/config.ini"
+            printf 'avd.ini.encoding=UTF-8\npath=%s/ci.avd\ntarget=android-33\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/ci.ini"
+            emulator -list-avds | grep ci
             timeout 20 adb start-server
             nohup emulator -avd ci -no-window -no-boot-anim -no-audio -gpu swiftshader_indirect -no-snapshot -no-metrics -memory 3072 -cores 2 </dev/null > emulator.log 2>&1 &
             trap 'tail -40 emulator.log; timeout 10 adb logcat -b crash -d || true; timeout 10 adb emu kill || true' EXIT
-            timeout 180 adb wait-for-device
+            sleep 6
+            tail -35 emulator.log
+            timeout 150 adb wait-for-device
             for i in $(seq 1 60); do
               if timeout 6 adb shell getprop sys.boot_completed | grep -q 1; then break; fi
               sleep 3
@@ -98,7 +108,7 @@ jobs:
           path: launch.png
 
   mac:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
