@@ -1,0 +1,56 @@
+name: Offline Android smoke
+on:
+  push:
+    branches: [ci/offline-android-smoke]
+permissions:
+  contents: read
+jobs:
+  emulator:
+    timeout-minutes: 50
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+      - name: Merge feature snapshots and direction support
+        run: |
+          git config user.name "CI"
+          git config user.email "ci@localhost"
+          git fetch https://github.com/mumu-lhl/Ciyue.git pull/983/head
+          git merge --no-edit FETCH_HEAD
+          git merge --no-edit deb455197e5ae27072d200725e9473f00cc9292b
+          git merge --no-edit d8d5d4f1d01964bdc5a9e00900dcf6e04c2e4df0
+          git merge --no-edit 1bdcf9dc736842de50eb09e3f026642f08ef2052
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.3
+          cache: true
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: flutter pub get && flutter build apk --debug --flavor common --target-platform android-x64
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@bc6881294d70f2a1aaa232c6811e34c993376731
+        with:
+          api-level: 33
+          arch: x86_64
+          target: google_apis
+          script: |
+            adb install build/app/outputs/flutter-apk/app-common-debug.apk
+            adb shell am start -W -n org.eu.mumulhl.ciyue/org.eu.mumulhl.ciyue.MainActivity
+            sleep 12
+            adb shell pidof org.eu.mumulhl.ciyue
+            adb shell uiautomator dump /sdcard/view.xml
+            adb shell cat /sdcard/view.xml
+            adb exec-out screencap -p > launch.png
+            adb logcat -b crash -d
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-launch
+          path: launch.png
