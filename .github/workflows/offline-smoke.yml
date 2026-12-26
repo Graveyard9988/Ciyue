@@ -24,6 +24,8 @@ jobs:
             git merge --no-edit FETCH_HEAD
           done
           cat > lib/ui_probe.dart <<'END_FILE'
+          import 'package:ciyue/ui/core/word_display/webview_widgets.dart';
+          import 'package:ciyue/ui/core/word_display/entry_translation.dart';
           import 'dart:io';
           import 'dart:async';
           import 'package:material_ui/material_ui.dart';
@@ -48,14 +50,14 @@ jobs:
            throw StateError("Timeout $label");
           }
           Future<void> tap(Finder f)async{
-           await until(()=>f.evaluate().isNotEmpty,f.toString(),6);
+           await until(()=>f.evaluate().isNotEmpty,"widget",10);
            await Scrollable.ensureVisible(f.evaluate().first,alignment:0.45);
            await delay(450);
            await driver.tap(f.first);
            await delay();
           }
           Future<void> input(Finder scope,String value)async{
-           final el=find.descendant(of:scope,matching:find.byType(EditableText)).first;
+           final el=find.descendant(of:scope,matching:find.byType(EditableText));
            await tap(el);
            final state=(el.evaluate().first as StatefulElement).state as EditableTextState;
            state.updateEditingValue(TextEditingValue(text:value,selection:TextSelection.collapsed(offset:value.length)));
@@ -64,7 +66,9 @@ jobs:
           Future<void> language(bool src,String name)async{
            await tap(find.byWidgetPredicate((w)=>w is OfflineLanguage && w.source==src));
            await input(find.byType(LanguagePicker),name);
-           await tap(inside(LanguagePicker,find.text(name)));
+           await tap(find.descendant(of:inside(LanguagePicker,find.byType(ListTile)),matching:find.text(name)));
+           await until(()=>find.byType(LanguagePicker).evaluate().isEmpty,'dismiss $name');
+           await delay();
           }
           late NavigatorState nav;
           Future<void> open(Widget w)async{
@@ -74,7 +78,7 @@ jobs:
           Future<void> translate()async{
            await open(const AiTranslatePage());
            await tap(find.byIcon(Icons.offline_bolt_outlined));
-           final panel=inside(PackPanel,find.byType(ExpansionTile));
+           final panel=inside(PackPanel,find.textContaining("Local translation models"));
            await tap(panel);
            var n=0;
            for(final pair in ['English → Persian','Persian → English']){
@@ -86,13 +90,13 @@ jobs:
            await tap(panel); await delay(600);
            await language(true,'English');await language(false,'Persian');
            await input(find.byType(OfflinePage),'Hello, how are you?');
-           await tap(find.text('Translate'));
+           await tap(inside(OfflinePage,find.text('Translate')));
            await until(()=>find.byType(SelectableText).evaluate().isNotEmpty,'translate',120);
            final fa=(find.byType(SelectableText).evaluate().last.widget as SelectableText).data!;
            if(!RegExp('[آ-ی]').hasMatch(fa))throw StateError(fa);
            print("UI_FA $fa");await delay(2200);
            await language(true,'Persian');await language(false,'English');
-           await input(find.byType(OfflinePage),fa);await tap(find.text('Translate'));
+           await input(find.byType(OfflinePage),fa);await tap(inside(OfflinePage,find.text('Translate')));
            await until(()=>find.byType(SelectableText).evaluate().isNotEmpty,'reverse',120);
            final en=(find.byType(SelectableText).evaluate().last.widget as SelectableText).data!;
            if(!RegExp('[a-zA-Z]').hasMatch(en))throw StateError(en);
@@ -108,6 +112,26 @@ jobs:
            final fa=(out.evaluate().first.widget as SelectableText).data!;
            if(!RegExp('[آ-ی]').hasMatch(fa))throw StateError(fa);
            print("UI_ENTRY_PASS $fa");await delay(2500);
+          }
+          Future<void> webEntry()async{
+           await open(const Scaffold(body:SafeArea(child:WebviewAndroid(word:"hello",dictId:1,isExpansion:false,content:'<html><body><a href="#word">Hello world.</a><span class="ipa">/hello/</span></body></html>'))));
+           await delay(3000);
+           final button=inside(WebviewAndroid,find.byIcon(Icons.translate));
+           await tap(button);
+           final dialog=find.byType(EntryTranslation);
+           final web=(dialog.evaluate().first.widget as EntryTranslation).controller;
+           await language(true,'English');await language(false,'Persian');
+           await tap(inside(EntryTranslation,find.text('Translate entry')));
+           await until(()=>dialog.evaluate().isEmpty,'annotation',65);
+           await delay();
+           final value=await web.evaluateJavascript(source:"document.querySelector('a').textContent");
+           final ipa=await web.evaluateJavascript(source:"document.querySelector('.ipa').textContent");
+           if(!RegExp('[آ-ی]').hasMatch(value.toString())||ipa!='/hello/') throw StateError('bad bilingual entry $value $ipa');
+           print('UI_WEB $value');await delay(2300);
+           await tap(button);await tap(find.text('Restore original'));await delay();
+           final original=await web.evaluateJavascript(source:"document.querySelector('a').textContent");
+           if(original!='Hello world.')throw StateError('restore $original');
+           print('UI_WEB_PASS $original');await delay(2000);
           }
           Future<void> audio()async{
            await open(const AudioSettingsPage());
@@ -139,7 +163,7 @@ jobs:
           Future<void> runUi()async{
            await delay(14500);
            nav=(find.byType(Navigator).evaluate().first as StatefulElement).state as NavigatorState;
-           for(final act in [translate,entry,audio]){
+           for(final act in [translate,entry,webEntry,audio]){
              try{await act();}catch(e,st){
                print('UI_FAIL $e $st');
                print('UI_TEXT ${find.byType(Text).evaluate().map((e)=>(e.widget as Text).data).take(25).join("|")}');await delay(2400);
@@ -175,16 +199,24 @@ jobs:
           seen=set();rec=None;passed=[]
           for i in range(580):
            log=adb('logcat','-d','-s','flutter').decode(errors='ignore')
-           for label in ['UI_PACK 1','UI_PACK 2','UI_FA','UI_TRANSLATE_PASS','UI_ENTRY_PASS','UI_ENGINE','UI_BEGIN_fa','UI_BEGIN_en','UI_END_fa','UI_END_en','UI_FAIL','UI_DONE']:
+           for label in ['UI_PACK 1','UI_PACK 2','UI_FA','UI_TRANSLATE_PASS','UI_ENTRY_PASS','UI_WEB ','UI_WEB_PASS','UI_ENGINE','UI_BEGIN_fa','UI_BEGIN_en','UI_END_fa','UI_END_en','UI_FAIL','UI_DONE']:
             if label in seen or label not in log:continue
             print(label,flush=True);seen.add(label)
             if 'BEGIN_' in label:
              tag=label[-2:]
+             capture=sp.Popen(['python3','capture.py','/tmp/grpc-'+tag+'.raw'])
+             sp.Popen(['bash','-c','sleep 4; pactl list short sink-inputs; adb shell dumpsys audio | grep -Ei "state:started|player piid|AudioPlaybackConfiguration" |tail -15'])
              out=open('/tmp/'+tag+'.raw','wb')
              rec=sp.Popen(['parec','-d','ci.monitor','--format=s16le','--rate=24000','--channels=1'],stdout=out)
             if 'END_' in label and rec:
              rec.terminate();rec.wait();out.close();rec=None
+             capture.terminate();capture.wait()
              data=open('/tmp/'+tag+'.raw','rb').read()
+             gp='/tmp/grpc-'+tag+'.raw'
+             if os.path.exists(gp):
+              raw=open(gp,'rb').read()
+              print("grpc",tag,len(raw),max(array.array("h",raw),default=0))
+              if raw and any(raw):data=raw
              a=array.array('h',data)
              frames=[math.sqrt(sum(x*x for x in a[k:k+2400])/2400) for k in range(0,len(a),2400)]
              print('AUDIO',tag,len(a),max(frames,default=0),sum(x>50 for x in frames),flush=True)
@@ -194,8 +226,39 @@ jobs:
             snap(label.replace(' ','-'))
            if 'UI_DONE' in seen:break
            time.sleep(.6)
-          print(log[-4500:])
-          assert 'UI_DONE' in seen and 'UI_FAIL' not in seen and 'UI_TRANSLATE_PASS' in seen and 'UI_ENTRY_PASS' in seen and len(passed)==2
+          print(log[-8000:])
+          print(adb('logcat','-d','-s','VoicePCM','TextToSpeech','TTS','AudioTrack','TtsService').decode(errors='ignore')[-2200:])
+          assert 'UI_DONE' in seen and 'UI_FAIL' not in seen and 'UI_TRANSLATE_PASS' in seen and 'UI_ENTRY_PASS' in seen and 'UI_WEB_PASS' in seen and len(passed)==2
+          END_FILE
+          cat > capture.py <<'END_FILE'
+          import grpc,os,glob,sys
+          from google.protobuf.internal.decoder import _DecodeVarint
+          from google.protobuf.internal.encoder import _VarintBytes
+          paths=[os.path.expanduser('~/.android/avd/running/'),os.getenv("XDG_RUNTIME_DIR","/run/user/"+str(os.getuid()))+'/avd/running/',"/run/user/"+str(os.getuid())+'/avd/running/',"/tmp/android-"+os.getenv("USER","runner")+"/avd/running/"]
+          meta={}
+          for d in paths:
+           for p in glob.glob(d+'pid*.ini'):
+            for line in open(p):
+             k,_,v=line.partition('=');meta[k.strip()]=v.strip()
+          port=meta.get("grpc.port","8554")
+          auth=[("authorization","Bearer "+meta["grpc.token"])] if 'grpc.token' in meta else []
+          conn=grpc.insecure_channel("localhost:"+port)
+          stream=conn.unary_stream('/android.emulation.control.EmulatorController/streamAudio')
+          with open(sys.argv[1],'wb') as out:
+           try:
+            for pkt in stream(b'\x08'+_VarintBytes(24000)+b'\x18\x01',metadata=auth,timeout=18):
+             i=0
+             while i<len(pkt):
+              key,i=_DecodeVarint(pkt,i)
+              if key%8==0:_,i=_DecodeVarint(pkt,i)
+              elif key%8==2:
+               size,i=_DecodeVarint(pkt,i)
+               if key>>3==3:out.write(pkt[i:i+size]);out.flush()
+               i+=size
+              elif key%8==1:i+=8
+              elif key%8==5:i+=4
+              else:break
+           except grpc.RpcError as e: print('stream status',e.code())
           END_FILE
       - uses: subosito/flutter-action@v2
         with:
@@ -244,6 +307,10 @@ jobs:
                   }
           ''' + s[i:]
           p.write_text(s)
+
+          p=next(Path("app/src/main").rglob('TtsService.kt'))
+          s=p.read_text().replace('callback.start(tts.sampleRate()', 'Log.i("VoicePCM", "synthesis " + language + " " + request.charSequenceText.length)\n        callback.start(tts.sampleRate()').replace('cb.audioAvailable(samples, offset, bytesToWrite)','val status = cb.audioAvailable(samples, offset, bytesToWrite)\n            if (offset == 0) Log.i("VoicePCM", "delivered " + samples.size + " status " + status + " nonzero " + samples.any { it.toInt()!=0 })')
+          p.write_text(s)
           END_FILE
           python3 select.py
           bash gradlew --no-daemon :app:assembleDebug
@@ -273,14 +340,18 @@ jobs:
             printf 'avd.ini.encoding=UTF-8\npath=%s/ci.avd\ntarget=android-33\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/ci.ini"
             emulator -list-avds | grep ci
             sudo apt-get update -qq
-            sudo apt-get install -y pulseaudio pulseaudio-utils
+            sudo apt-get install -y pulseaudio pulseaudio-utils libasound2-plugins xvfb
+            python3 -m pip install grpcio protobuf
+            export DISPLAY=:99
+            Xvfb :99 -screen 0 1600x3200x24 >/tmp/x11.log 2>&1 &
+            printf 'pcm.!default { type pulse }\nctl.!default { type pulse }\n' > ~/.asoundrc
             pulseaudio --start --exit-idle-time=-1
             pactl load-module module-null-sink sink_name=ci
             pactl set-default-sink ci
             export PULSE_SINK=ci
             mkdir -p results
             timeout 20 adb start-server
-            nohup emulator -avd ci -no-window -no-boot-anim  -gpu swiftshader_indirect -no-snapshot -no-metrics -memory 3072 -cores 2 </dev/null > emulator.log 2>&1 &
+            nohup emulator -avd ci  -no-boot-anim -grpc-use-token -gpu swiftshader_indirect -no-snapshot -no-metrics -memory 3072 -cores 2 </dev/null > emulator.log 2>&1 &
             trap 'tail -40 emulator.log; timeout 10 adb logcat -b crash -d || true; timeout 10 adb emu kill || true' EXIT
             sleep 6
             tail -35 emulator.log
