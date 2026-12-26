@@ -1,4 +1,4 @@
-name: Offline Android smoke
+name: Ciyue fresh UI
 on:
   push:
     branches: [ci/offline-android-smoke]
@@ -23,66 +23,180 @@ jobs:
             git fetch https://github.com/mumu-lhl/Ciyue.git pull/$pr/head
             git merge --no-edit FETCH_HEAD
           done
-          sed -i '1i import "package:ciyue/services/bergamot/language_packs.dart" as packs;\nimport "package:ciyue/services/bergamot/local_engine.dart" as local;\nimport "package:ciyue/services/android_speech.dart" as speech;\nimport "package:flutter/services.dart" as native;\nimport "package:ciyue/services/translation_sources.dart" as sources;\nimport "package:dio/dio.dart" as net;' lib/main.dart
-          sed -i '/^void main(List<String> args) async {/a\  Future.delayed(const Duration(seconds: 15), offlineSmoke);' lib/main.dart
-          sed -i '1i import "package:ciyue/ui/core/word_display/entry_translation.dart" as entry;\nimport "package:flutter_inappwebview/flutter_inappwebview.dart" as web;\nimport "dart:convert" as codec;' lib/main.dart
-          cat >> lib/main.dart <<'EOF'
-          Future<void> offlineSmoke() async {
-            try {
-              await packs.installPairs(["en-fa","fa-en"],net.CancelToken(),(i,t)=>print("PACK $i/$t"));
-              final fa=await sources.offlineSource.batch(["Hello, how are you?"],"auto","fa");
-              final en=await sources.offlineSource.batch(fa,"fa","en");
-              print("TRANSLATION $fa $en");
-              if (!RegExp("[آ-ی]").hasMatch(fa.single)|| !RegExp("[a-zA-Z]").hasMatch(en.single)) throw StateError("bad result");
-              print("TRANSLATION_PASS");
-              final ready=Completer<web.InAppWebViewController>();
-              final view=web.HeadlessInAppWebView(initialData:web.InAppWebViewInitialData(data:'<body><a href="#term">Hello world.</a><span class="ipa">/test/</span></body>'),onLoadStop:(c,u){if(!ready.isCompleted)ready.complete(c);});
-              await view.run();
-              final c=await ready.future.timeout(const Duration(seconds:20));
-              final words=await c.evaluateJavascript(source:"${entry.collectEntryText}(false)");
-              if(words is! List || words.length!=1) throw StateError("invalid selection $words");
-              final values=await sources.offlineSource.batch(words.cast<String>(),"en","fa");
-              final ok=await c.evaluateJavascript(source:"window.__ciyueApplyTranslations(${codec.jsonEncode(values)})");
-              final rendered=await c.evaluateJavascript(source:"document.querySelector('a').textContent");
-              await c.evaluateJavascript(source:entry.restoreEntryText);
-              final original=await c.evaluateJavascript(source:"document.querySelector('a').textContent");
-              await view.dispose();
-              if(ok!=true||original!="Hello world."||!RegExp("[آ-ی]").hasMatch(rendered.toString()))throw StateError("entry $rendered $original");
-              print("ENTRY_PASS $rendered");
-            } catch(e,s){print("TRANSLATION_OR_ENTRY_FAIL $e $s");}
-            try {
-              final engines=speech.engineNames(await flutterTts.getEngines as List);
-              print("ENGINES $engines");
-              if(!engines.contains(speech.sherpaPackage))throw StateError("missing SherpaTTS");
-              await flutterTts.setEngine(speech.sherpaPackage).timeout(const Duration(seconds:65));
-              await settings.setTTSEngine(speech.sherpaPackage);
-              if(settings.ttsEngine!=speech.sherpaPackage)throw StateError("setting not persisted");
-              final lang=await flutterTts.setLanguage("fa-IR");
-              print("LANG $lang");
-              if(lang!=1)throw StateError("missing Persian");
-              if(lang==1){
-                await flutterTts.awaitSynthCompletion(true);
-                final wav=File("${Directory.systemTemp.path}/external-test.wav");
-                await flutterTts.synthesizeToFile("سلام دنیا",wav.path,true).timeout(const Duration(seconds:55));
-                print("WAV_BYTES ${await wav.length()}");
-                if(await wav.length()>1000)print("PERSIAN_PASS");
-              }
-              final launched=await const native.MethodChannel("org.eu.mumulhl.ciyue").invokeMethod<bool>("openSherpaTts");
-              if(launched!=true)throw StateError("unable to launch");
-              print("SPEECH_PASS external SherpaTTS selected and launched");
-            }catch(e,s){print("SPEECH_FAIL $e $s");}
-            print("SMOKE_DONE");
+          cat > lib/ui_probe.dart <<'END_FILE'
+          import 'dart:io';
+          import 'dart:async';
+          import 'package:material_ui/material_ui.dart';
+          import 'package:flutter_test/flutter_test.dart' show find, Finder, LiveWidgetController;
+          import 'package:ciyue/ui/pages/translate/translate_page.dart';
+          import 'package:ciyue/ui/pages/translate/offline_page.dart';
+          import 'package:ciyue/services/offline_translator.dart';
+          import 'package:ciyue/services/bergamot/pack_panel.dart';
+          import 'package:ciyue/ui/core/language_picker.dart';
+          import 'package:ciyue/ui/core/word_display/stardict_native_view.dart';
+          import 'package:ciyue/ui/core/word_display/native_entry_translation.dart';
+          import 'package:ciyue/ui/pages/settings/audio.dart';
+          import 'package:ciyue/ui/core/app_dropdown.dart';
+          import 'package:ciyue/core/app_globals.dart';
+          import 'package:ciyue/repositories/settings.dart';
+          import 'package:dict_reader/dict_reader.dart';
+          Future<void> delay([int ms=800])=>Future.delayed(Duration(milliseconds:ms));
+          final driver=LiveWidgetController(WidgetsBinding.instance);
+          Finder inside(Type t,Finder child)=>find.descendant(of:find.byType(t),matching:child);
+          Future<void> until(bool Function() ok,String label,[int seconds=20])async{
+           for(var i=0;i<seconds*2;i++){if(ok())return;await delay(500);}
+           throw StateError("Timeout $label");
           }
-          EOF
-          cat > check.sh <<'EOF'
-          for i in $(seq 1 60); do
-            adb logcat -d -s flutter | grep -q SMOKE_DONE && break
-            sleep 5
-          done
-          adb logcat -d -s flutter | tail -100
-          adb logcat -b crash -d
-          adb logcat -d -s flutter | grep TRANSLATION_PASS && adb logcat -d -s flutter | grep ENTRY_PASS && adb logcat -d -s flutter | grep SPEECH_PASS && adb logcat -d -s flutter | grep PERSIAN_PASS
-          EOF
+          Future<void> tap(Finder f)async{
+           await until(()=>f.evaluate().isNotEmpty,f.toString(),6);
+           await Scrollable.ensureVisible(f.evaluate().first,alignment:0.45);
+           await delay(450);
+           await driver.tap(f.first);
+           await delay();
+          }
+          Future<void> input(Finder scope,String value)async{
+           final el=find.descendant(of:scope,matching:find.byType(EditableText)).first;
+           await tap(el);
+           final state=(el.evaluate().first as StatefulElement).state as EditableTextState;
+           state.updateEditingValue(TextEditingValue(text:value,selection:TextSelection.collapsed(offset:value.length)));
+           await delay(400);FocusManager.instance.primaryFocus?.unfocus();await delay();
+          }
+          Future<void> language(bool src,String name)async{
+           await tap(find.byWidgetPredicate((w)=>w is OfflineLanguage && w.source==src));
+           await input(find.byType(LanguagePicker),name);
+           await tap(inside(LanguagePicker,find.text(name)));
+          }
+          late NavigatorState nav;
+          Future<void> open(Widget w)async{
+           nav.popUntil((r)=>r.isFirst);await delay();
+           unawaited(nav.push(MaterialPageRoute<void>(builder:(_)=>w)));await delay(1600);
+          }
+          Future<void> translate()async{
+           await open(const AiTranslatePage());
+           await tap(find.byIcon(Icons.offline_bolt_outlined));
+           final panel=inside(PackPanel,find.byType(ExpansionTile));
+           await tap(panel);
+           var n=0;
+           for(final pair in ['English → Persian','Persian → English']){
+             final row=find.ancestor(of:find.text(pair),matching:find.byType(ListTile)).first;
+             await tap(find.descendant(of:row,matching:find.byIcon(Icons.download)));
+             await until(()=>find.descendant(of:row,matching:find.byIcon(Icons.delete_outline)).evaluate().isNotEmpty,'download $pair',120);
+             print("UI_PACK ${++n} $pair");
+           }
+           await tap(panel); await delay(600);
+           await language(true,'English');await language(false,'Persian');
+           await input(find.byType(OfflinePage),'Hello, how are you?');
+           await tap(find.text('Translate'));
+           await until(()=>find.byType(SelectableText).evaluate().isNotEmpty,'translate',120);
+           final fa=(find.byType(SelectableText).evaluate().last.widget as SelectableText).data!;
+           if(!RegExp('[آ-ی]').hasMatch(fa))throw StateError(fa);
+           print("UI_FA $fa");await delay(2200);
+           await language(true,'Persian');await language(false,'English');
+           await input(find.byType(OfflinePage),fa);await tap(find.text('Translate'));
+           await until(()=>find.byType(SelectableText).evaluate().isNotEmpty,'reverse',120);
+           final en=(find.byType(SelectableText).evaluate().last.widget as SelectableText).data!;
+           if(!RegExp('[a-zA-Z]').hasMatch(en))throw StateError(en);
+           print("UI_TRANSLATE_PASS $en");await delay(2400);
+          }
+          Future<void> entry()async{
+           await open(Scaffold(appBar:AppBar(title:const Text('hello')),body:StardictEntryListView(entries:[StardictNativeEntry(headword:'hello',fields:[StarDictField('m', text:'Hello world.')])],resourceDirectory:Directory.systemTemp.path,dictId:1,isExpansion:false)));
+           await tap(find.text('Translate entry'));
+           await language(true,'English');await language(false,'Persian');
+           await tap(inside(NativeEntryTranslation,find.text('Translate')));
+           final out=inside(NativeEntryTranslation,find.byType(SelectableText));
+           await until(()=>out.evaluate().isNotEmpty,'dictionary',120);
+           final fa=(out.evaluate().first.widget as SelectableText).data!;
+           if(!RegExp('[آ-ی]').hasMatch(fa))throw StateError(fa);
+           print("UI_ENTRY_PASS $fa");await delay(2500);
+          }
+          Future<void> audio()async{
+           await open(const AudioSettingsPage());
+           for(int i=0;i<10 && find.byType(TTSEngines).evaluate().isEmpty;i++){
+             await driver.drag(find.byType(ListView).first,const Offset(0,-360));await delay();
+           }
+           await tap(inside(TTSEngines,find.byIcon(Icons.refresh)));
+           await tap(inside(TTSEngines,find.byType(AppDropdown<String>)));
+           await tap(find.text('SherpaTTS').last);
+           await until(()=>settings.ttsEngine=='org.woheller69.ttsengine','engine',45);
+           await delay(2500);
+           print("UI_ENGINE ${settings.ttsEngine} ${ttsLanguages.take(18)}");
+           for(final tag in ['fa','en']){
+             await tap(inside(TTSLanguages,find.byIcon(Icons.add)));
+             bool match(Widget w)=>w is Text && RegExp('^$tag' r'(-|_|$)').hasMatch(w.data??'');
+             if(find.byType(SimpleDialog).evaluate().isNotEmpty){
+               final choices=inside(SimpleDialog,find.byWidgetPredicate(match));
+               if(choices.evaluate().isNotEmpty){await tap(choices.first);}else{nav.pop();await delay();}
+             }
+             await tap(inside(TTSLanguages,find.byWidgetPredicate(match)).first);
+             await delay(1800);
+             if(!(settings.ttsLanguage??'').startsWith(tag))throw StateError('language');
+             await input(find.byType(TTSSpeechControls),tag=='fa'?'سلام، امروز هوا خوب است. این یک آزمایش صدای فارسی است.':'Hello, this is a real English voice playback test in the dictionary.');
+             print('UI_BEGIN_$tag');await delay(1200);
+             await tap(inside(TTSSpeechControls,find.byIcon(Icons.play_arrow)));
+             await delay(15000);print('UI_END_$tag');await delay(2000);
+           }
+          }
+          Future<void> runUi()async{
+           await delay(14500);
+           nav=(find.byType(Navigator).evaluate().first as StatefulElement).state as NavigatorState;
+           for(final act in [translate,entry,audio]){
+             try{await act();}catch(e,st){
+               print('UI_FAIL $e $st');
+               print('UI_TEXT ${find.byType(Text).evaluate().map((e)=>(e.widget as Text).data).take(25).join("|")}');await delay(2400);
+             }
+           }
+           print('UI_DONE');
+          }
+          END_FILE
+          sed -i '1i import "ui_probe.dart" as probe;' lib/main.dart
+          sed -i '/^void main(List<String> args) async {/a\  probe.runUi();' lib/main.dart
+          cat > watch.py <<'END_FILE'
+          import time,subprocess as sp,os,math,array,wave
+          def adb(*args):
+           return sp.check_output(['adb',*args],timeout=25)
+          def snap(label):
+           try:open('results/'+label+'.png','wb').write(adb('exec-out','screencap','-p'))
+           except Exception as e:print(e)
+          for name in ['fa_IR-amir-medium','en_US-amy-low']:
+           adb('shell','am','force-stop','org.woheller69.ttsengine')
+           adb('shell','am','start','-n','org.woheller69.ttsengine/com.k2fsa.sherpa.onnx.tts.engine.ManageLanguagesActivity','--es','uitest',name)
+           time.sleep(2.4);snap(name)
+           for i in range(65):
+            log=adb('logcat','-d','-s','VoiceUI','RepoCheck','TTS Engine').decode(errors='ignore')
+            if 'installed '+name in log: break
+            if i==6:snap('loading-'+name)
+            if 'Model not found' in log.split('select '+name)[-1] and 'select '+name in log:break
+            time.sleep(2)
+           print(log[-1500:],flush=True);snap('finished-'+name)
+          adb('shell','am','force-stop','org.woheller69.ttsengine')
+          adb('shell','input','keyevent','3')
+          adb('shell','cmd','media_session','volume','--stream','3','--set','13')
+          adb('shell','am','start','-n','org.eu.mumulhl.ciyue/org.eu.mumulhl.ciyue.MainActivity')
+          seen=set();rec=None;passed=[]
+          for i in range(580):
+           log=adb('logcat','-d','-s','flutter').decode(errors='ignore')
+           for label in ['UI_PACK 1','UI_PACK 2','UI_FA','UI_TRANSLATE_PASS','UI_ENTRY_PASS','UI_ENGINE','UI_BEGIN_fa','UI_BEGIN_en','UI_END_fa','UI_END_en','UI_FAIL','UI_DONE']:
+            if label in seen or label not in log:continue
+            print(label,flush=True);seen.add(label)
+            if 'BEGIN_' in label:
+             tag=label[-2:]
+             out=open('/tmp/'+tag+'.raw','wb')
+             rec=sp.Popen(['parec','-d','ci.monitor','--format=s16le','--rate=24000','--channels=1'],stdout=out)
+            if 'END_' in label and rec:
+             rec.terminate();rec.wait();out.close();rec=None
+             data=open('/tmp/'+tag+'.raw','rb').read()
+             a=array.array('h',data)
+             frames=[math.sqrt(sum(x*x for x in a[k:k+2400])/2400) for k in range(0,len(a),2400)]
+             print('AUDIO',tag,len(a),max(frames,default=0),sum(x>50 for x in frames),flush=True)
+             with wave.open('results/'+tag+'.wav','wb') as w:
+              w.setparams((1,2,24000,0,'NONE','NONE'));w.writeframes(data)
+             if sum(x>50 for x in frames)>=10:passed.append(tag)
+            snap(label.replace(' ','-'))
+           if 'UI_DONE' in seen:break
+           time.sleep(.6)
+          print(log[-4500:])
+          assert 'UI_DONE' in seen and 'UI_FAIL' not in seen and 'UI_TRANSLATE_PASS' in seen and 'UI_ENTRY_PASS' in seen and len(passed)==2
+          END_FILE
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.50.3
@@ -96,32 +210,42 @@ jobs:
           git clone --no-checkout https://github.com/woheller69/ttsEngine.git /tmp/external-tts
           cd /tmp/external-tts
           git checkout --detach ce6a45cfea557ce3fc9080f92be3d7bdc795bb61
-          curl -fL --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fa_IR-amir-medium-int8.tar.bz2 -o amir.tar.bz2
-          echo "b79dbf0b6b9629a36fd541bfda83817ec12e2697557d87b918638445971eac46  amir.tar.bz2" | sha256sum -c -
-          tar xjf amir.tar.bz2
-          mkdir "$GITHUB_WORKSPACE/modelDir"
-          cp vits-piper-fa_IR-amir-medium-int8/*.onnx "$GITHUB_WORKSPACE/modelDir/model.onnx"
-          cp vits-piper-fa_IR-amir-medium-int8/tokens.txt "$GITHUB_WORKSPACE/modelDir/"
-          printf 'fas\nfa_IR-amir-medium\n' > "$GITHUB_WORKSPACE/modelDir/lang"
-          mkdir -p app/src/debug/assets
-          cp -r "$GITHUB_WORKSPACE/modelDir" app/src/debug/assets/
-          python3 - <<'PY'
+          cat > select.py <<'END_FILE'
           from pathlib import Path
-          p=next(Path("app/src/main").rglob("TtsService.kt"))
-          s=p.read_text().replace("super.onCreate()",'''super.onCreate()
-                  val folder = java.io.File(getExternalFilesDir(null), "fas")
-                  if (!folder.exists()) {
-                      folder.mkdirs()
-                      for (file in listOf("model.onnx","tokens.txt")) {
-                          assets.open("modelDir/" + file).use { input ->
-                              java.io.File(folder,file).outputStream().use { output -> input.copyTo(output) }
+          p=next(Path('app/src/main').rglob('ManageLanguagesActivity.kt'))
+          s=p.read_text()
+          i=s.index('        binding!!.coquiModelList.adapter')
+          s=s[:i]+'''        val target = intent.getStringExtra("uitest")
+                  if (target != null) {
+                      val list = binding!!.piperModelList
+                      list.postDelayed({
+                          val row = showPiperModels.indexOf(target)
+                          android.util.Log.i("VoiceUI","select $target row $row")
+                          if(row >= 0) {
+                              list.setSelection(row)
+                              list.postDelayed({
+                                  val cell = list.getChildAt(row-list.firstVisiblePosition)
+                                  if(cell != null) {
+                                      val now=android.os.SystemClock.uptimeMillis()
+                                      for(action in 0..1) {
+                                          val e=android.view.MotionEvent.obtain(now,now+action*50L,action,cell.width/2f,cell.top+cell.height/2f,0)
+                                          list.dispatchTouchEvent(e)
+                                          e.recycle()
+                                      }
+                                  }
+                              },2000)
                           }
+                      },1500)
+                      fun poll() {
+                          if(binding!!.buttonStart.visibility==View.VISIBLE) android.util.Log.i("VoiceUI","installed $target")
+                          else list.postDelayed({poll()},1000)
                       }
-                      LangDB.getInstance(this).addLanguage("fa_IR-amir-medium","fas","",0,1.0f,1.0f,"vits-piper")
-                      PreferenceHelper(this).setCurrentLanguage("fas")
-                  }''')
+                      poll()
+                  }
+          ''' + s[i:]
           p.write_text(s)
-          PY
+          END_FILE
+          python3 select.py
           bash gradlew --no-daemon :app:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/sherpa.apk"
           unzip -l "$GITHUB_WORKSPACE/sherpa.apk" | grep 'lib/x86_64/' | head
@@ -148,8 +272,15 @@ jobs:
             test -s "$ANDROID_AVD_HOME/ci.avd/config.ini"
             printf 'avd.ini.encoding=UTF-8\npath=%s/ci.avd\ntarget=android-33\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/ci.ini"
             emulator -list-avds | grep ci
+            sudo apt-get update -qq
+            sudo apt-get install -y pulseaudio pulseaudio-utils
+            pulseaudio --start --exit-idle-time=-1
+            pactl load-module module-null-sink sink_name=ci
+            pactl set-default-sink ci
+            export PULSE_SINK=ci
+            mkdir -p results
             timeout 20 adb start-server
-            nohup emulator -avd ci -no-window -no-boot-anim -no-audio -gpu swiftshader_indirect -no-snapshot -no-metrics -memory 3072 -cores 2 </dev/null > emulator.log 2>&1 &
+            nohup emulator -avd ci -no-window -no-boot-anim  -gpu swiftshader_indirect -no-snapshot -no-metrics -memory 3072 -cores 2 </dev/null > emulator.log 2>&1 &
             trap 'tail -40 emulator.log; timeout 10 adb logcat -b crash -d || true; timeout 10 adb emu kill || true' EXIT
             sleep 6
             tail -35 emulator.log
@@ -160,18 +291,17 @@ jobs:
             done
             timeout 20 adb shell input keyevent 82
             adb shell getprop ro.product.cpu.abilist
+            adb shell wm size 1440x3000
+            adb shell wm density 300
             timeout 90 adb install sherpa.apk
             timeout 90 adb install build/app/outputs/flutter-apk/app-common-debug.apk
-            timeout 45 adb shell am start -W -n org.eu.mumulhl.ciyue/org.eu.mumulhl.ciyue.MainActivity
-            sleep 12
-            timeout 15 adb shell pidof org.eu.mumulhl.ciyue || adb logcat -b crash -d
-            timeout 20 adb shell uiautomator dump /sdcard/view.xml || true
-            timeout 10 adb shell cat /sdcard/view.xml || true
-            timeout 15 adb exec-out screencap -p > launch.png || true
-            timeout 340 bash check.sh || { adb logcat -d | grep -iE "ttsengine|TtsService|sherpa|flutter :" | tail -100; exit 1; }
-            adb shell dumpsys activity activities | grep -m 3 org.woheller69.ttsengine || true
+            adb shell pm clear org.woheller69.ttsengine
+            adb shell pm clear org.eu.mumulhl.ciyue
+            adb logcat -G 16M
+            adb logcat -c
+            python3 -u watch.py || { adb logcat -d -s flutter VoiceUI RepoCheck AndroidRuntime | tail -120; exit 1; }
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: android-launch
-          path: launch.png
+          name: ui-audio
+          path: results/
