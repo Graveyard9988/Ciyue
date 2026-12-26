@@ -1,11 +1,11 @@
-name: Offline X11 checks
+name: Offline Android smoke
 on:
   push:
     branches: [ci/offline-android-smoke]
 permissions:
   contents: read
 jobs:
-  x11:
+  emulator:
     timeout-minutes: 50
     runs-on: ubuntu-latest
     steps:
@@ -21,12 +21,75 @@ jobs:
             git fetch https://github.com/mumu-lhl/Ciyue.git pull/$pr/head
             git merge --no-edit FETCH_HEAD
           done
+          sed -i '1i import "package:ciyue/services/bergamot/language_packs.dart" as packs;\nimport "package:ciyue/services/bergamot/local_engine.dart" as local;\nimport "package:ciyue/services/neural_voice.dart" as speech;\nimport "package:dio/dio.dart" as net;' lib/main.dart
+          sed -i '/^void main(List<String> args) async {/a\  Future.delayed(const Duration(seconds: 15), offlineSmoke);' lib/main.dart
+          cat >> lib/main.dart <<'EOF'
+          Future<void> offlineSmoke() async {
+            try {
+              await packs.installPairs(["en-fa","fa-en"],net.CancelToken(),(i,t)=>print("PACK $i/$t"));
+              final fa=await local.translateLocally(["Hello, how are you?"],"auto","fa");
+              final en=await local.translateLocally(fa,"fa","en");
+              print("TRANSLATION $fa $en");
+              if (!RegExp("[آ-ی]").hasMatch(fa.single)|| !RegExp("[a-zA-Z]").hasMatch(en.single)) throw StateError("bad result");
+              print("TRANSLATION_PASS");
+            } catch(e,s){print("TRANSLATION_FAIL $e $s");}
+            try {
+              await speech.installVoice("fa_IR-amir-medium");
+              final audio=await speech.neuralAudio("سلام دنیا","fa");
+              if(audio==null||audio.length<1000) throw StateError("bad WAV");
+              print("SPEECH_PASS ${audio.length}");
+            }catch(e,s){print("SPEECH_FAIL $e $s");}
+            print("SMOKE_DONE");
+          }
+          EOF
+          cat > check.sh <<'EOF'
+          for i in $(seq 1 100); do
+            adb logcat -d -s flutter | grep -q SMOKE_DONE && break
+            sleep 5
+          done
+          adb logcat -d -s flutter | tail -100
+          adb logcat -b crash -d
+          adb logcat -d -s flutter | grep TRANSLATION_PASS && adb logcat -d -s flutter | grep SPEECH_PASS
+          EOF
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.50.3
           cache: true
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y xvfb xauth xclip libxfixes-dev libxtst-dev libgtk-3-dev
-          flutter pub get
-          xvfb-run -a flutter test test/services/desktop_selection_x11_test.dart --reporter expanded
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: flutter pub get && flutter build apk --debug --flavor common --target-platform android-x64
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run Android 13 directly
+        run: |
+            export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+            df -h /
+            sdkmanager "platform-tools" "emulator" "system-images;android-33;google_apis;x86_64"
+            echo no | avdmanager create avd -n ci -k "system-images;android-33;google_apis;x86_64" --force
+            adb start-server
+            emulator -avd ci -no-window -no-boot-anim -no-audio -gpu swiftshader_indirect -no-snapshot -no-metrics -memory 3072 -cores 2 > emulator.log 2>&1 &
+            trap 'tail -40 emulator.log; adb logcat -b crash -d' EXIT
+            timeout 180 adb wait-for-device
+            for i in $(seq 1 120); do
+              if adb shell getprop sys.boot_completed | grep -q 1; then break; fi
+              sleep 3
+            done
+            adb shell input keyevent 82
+            adb install build/app/outputs/flutter-apk/app-common-debug.apk
+            adb shell am start -W -n org.eu.mumulhl.ciyue/org.eu.mumulhl.ciyue.MainActivity
+            sleep 12
+            adb shell pidof org.eu.mumulhl.ciyue || adb logcat -b crash -d
+            adb shell uiautomator dump /sdcard/view.xml || true
+            adb shell cat /sdcard/view.xml || true
+            adb exec-out screencap -p > launch.png
+            bash check.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: android-launch
+          path: launch.png
