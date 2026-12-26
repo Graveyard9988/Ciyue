@@ -17,19 +17,19 @@ jobs:
         run: |
           git config user.name "CI"
           git config user.email "ci@localhost"
-          for pr in 983 986 987 988 989 990; do
+          for pr in 983 986 987 988; do
             git fetch https://github.com/mumu-lhl/Ciyue.git pull/$pr/head
             git merge --no-edit FETCH_HEAD
           done
-          sed -i '1i import "package:ciyue/services/bergamot/language_packs.dart" as packs;\nimport "package:ciyue/services/bergamot/local_engine.dart" as local;\nimport "package:ciyue/services/neural_voice.dart" as speech;\nimport "package:dio/dio.dart" as net;' lib/main.dart
+          sed -i '1i import "package:ciyue/services/bergamot/language_packs.dart" as packs;\nimport "package:ciyue/services/bergamot/local_engine.dart" as local;\nimport "package:ciyue/services/android_speech.dart" as speech;\nimport "package:flutter/services.dart" as native;\nimport "package:ciyue/services/translation_sources.dart" as sources;\nimport "package:dio/dio.dart" as net;' lib/main.dart
           sed -i '/^void main(List<String> args) async {/a\  Future.delayed(const Duration(seconds: 15), offlineSmoke);' lib/main.dart
           sed -i '1i import "package:ciyue/ui/core/word_display/entry_translation.dart" as entry;\nimport "package:flutter_inappwebview/flutter_inappwebview.dart" as web;\nimport "dart:convert" as codec;' lib/main.dart
           cat >> lib/main.dart <<'EOF'
           Future<void> offlineSmoke() async {
             try {
               await packs.installPairs(["en-fa","fa-en"],net.CancelToken(),(i,t)=>print("PACK $i/$t"));
-              final fa=await local.translateLocally(["Hello, how are you?"],"auto","fa");
-              final en=await local.translateLocally(fa,"fa","en");
+              final fa=await sources.offlineSource.batch(["Hello, how are you?"],"auto","fa");
+              final en=await sources.offlineSource.batch(fa,"fa","en");
               print("TRANSLATION $fa $en");
               if (!RegExp("[آ-ی]").hasMatch(fa.single)|| !RegExp("[a-zA-Z]").hasMatch(en.single)) throw StateError("bad result");
               print("TRANSLATION_PASS");
@@ -39,7 +39,7 @@ jobs:
               final c=await ready.future.timeout(const Duration(seconds:20));
               final words=await c.evaluateJavascript(source:"${entry.collectEntryText}(false)");
               if(words is! List || words.length!=1) throw StateError("invalid selection $words");
-              final values=await local.translateLocally(words.cast<String>(),"en","fa");
+              final values=await sources.offlineSource.batch(words.cast<String>(),"en","fa");
               final ok=await c.evaluateJavascript(source:"window.__ciyueApplyTranslations(${codec.jsonEncode(values)})");
               final rendered=await c.evaluateJavascript(source:"document.querySelector('a').textContent");
               await c.evaluateJavascript(source:entry.restoreEntryText);
@@ -49,10 +49,15 @@ jobs:
               print("ENTRY_PASS $rendered");
             } catch(e,s){print("TRANSLATION_OR_ENTRY_FAIL $e $s");}
             try {
-              await speech.installVoice("fa_IR-amir-medium");
-              final audio=await speech.neuralAudio("سلام دنیا","fa");
-              if(audio==null||audio.length<1000) throw StateError("bad WAV");
-              print("SPEECH_PASS ${audio.length}");
+              final engines=speech.engineNames(await flutterTts.getEngines as List);
+              print("ENGINES $engines");
+              if(!engines.contains(speech.sherpaPackage))throw StateError("missing SherpaTTS");
+              await flutterTts.setEngine(speech.sherpaPackage).timeout(const Duration(seconds:25));
+              await settings.setTTSEngine(speech.sherpaPackage);
+              if(settings.ttsEngine!=speech.sherpaPackage)throw StateError("setting not persisted");
+              final launched=await const native.MethodChannel("org.eu.mumulhl.ciyue").invokeMethod<bool>("openSherpaTts");
+              if(launched!=true)throw StateError("unable to launch");
+              print("SPEECH_PASS external SherpaTTS selected and launched");
             }catch(e,s){print("SPEECH_FAIL $e $s");}
             print("SMOKE_DONE");
           }
@@ -108,6 +113,10 @@ jobs:
               sleep 3
             done
             timeout 20 adb shell input keyevent 82
+            adb shell getprop ro.product.cpu.abilist
+            curl -fL --retry 3 https://github.com/woheller69/ttsEngine/releases/download/V3.5/beta2_sherpa-onnx_v1.13.8-release.apk -o sherpa.apk
+            echo "d32112286f813bd8c7f18d8561102e31261f6846333ffa613199fc374bc1d151  sherpa.apk" | sha256sum -c -
+            timeout 90 adb install sherpa.apk
             timeout 90 adb install build/app/outputs/flutter-apk/app-common-debug.apk
             timeout 45 adb shell am start -W -n org.eu.mumulhl.ciyue/org.eu.mumulhl.ciyue.MainActivity
             sleep 12
@@ -116,6 +125,7 @@ jobs:
             timeout 10 adb shell cat /sdcard/view.xml || true
             timeout 15 adb exec-out screencap -p > launch.png || true
             timeout 340 bash check.sh
+            adb shell dumpsys activity activities | grep -m 3 org.woheller69.ttsengine || true
       - uses: actions/upload-artifact@v7
         if: always()
         with:
