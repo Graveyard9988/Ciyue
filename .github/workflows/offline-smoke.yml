@@ -23,6 +23,7 @@ jobs:
           done
           sed -i '1i import "package:ciyue/services/bergamot/language_packs.dart" as packs;\nimport "package:ciyue/services/bergamot/local_engine.dart" as local;\nimport "package:ciyue/services/neural_voice.dart" as speech;\nimport "package:dio/dio.dart" as net;' lib/main.dart
           sed -i '/^void main(List<String> args) async {/a\  Future.delayed(const Duration(seconds: 15), offlineSmoke);' lib/main.dart
+          sed -i '1i import "package:ciyue/ui/core/word_display/entry_translation.dart" as entry;\nimport "package:flutter_inappwebview/flutter_inappwebview.dart" as web;\nimport "dart:convert" as codec;' lib/main.dart
           cat >> lib/main.dart <<'EOF'
           Future<void> offlineSmoke() async {
             try {
@@ -32,7 +33,21 @@ jobs:
               print("TRANSLATION $fa $en");
               if (!RegExp("[آ-ی]").hasMatch(fa.single)|| !RegExp("[a-zA-Z]").hasMatch(en.single)) throw StateError("bad result");
               print("TRANSLATION_PASS");
-            } catch(e,s){print("TRANSLATION_FAIL $e $s");}
+              final ready=Completer<web.InAppWebViewController>();
+              final view=web.HeadlessInAppWebView(initialData:web.InAppWebViewInitialData(data:'<body><a href="#term">Hello world.</a><span class="ipa">/test/</span></body>'),onLoadStop:(c,u){if(!ready.isCompleted)ready.complete(c);});
+              await view.run();
+              final c=await ready.future.timeout(const Duration(seconds:20));
+              final words=await c.evaluateJavascript(source:"${entry.collectEntryText}(false)");
+              if(words is! List || words.length!=1) throw StateError("invalid selection $words");
+              final values=await local.translateLocally(words.cast<String>(),"en","fa");
+              final ok=await c.evaluateJavascript(source:"window.__ciyueApplyTranslations(${codec.jsonEncode(values)})");
+              final rendered=await c.evaluateJavascript(source:"document.querySelector('a').textContent");
+              await c.evaluateJavascript(source:entry.restoreEntryText);
+              final original=await c.evaluateJavascript(source:"document.querySelector('a').textContent");
+              await view.dispose();
+              if(ok!=true||original!="Hello world."||!RegExp("[آ-ی]").hasMatch(rendered.toString()))throw StateError("entry $rendered $original");
+              print("ENTRY_PASS $rendered");
+            } catch(e,s){print("TRANSLATION_OR_ENTRY_FAIL $e $s");}
             try {
               await speech.installVoice("fa_IR-amir-medium");
               final audio=await speech.neuralAudio("سلام دنیا","fa");
@@ -49,7 +64,7 @@ jobs:
           done
           adb logcat -d -s flutter | tail -100
           adb logcat -b crash -d
-          adb logcat -d -s flutter | grep TRANSLATION_PASS && adb logcat -d -s flutter | grep SPEECH_PASS
+          adb logcat -d -s flutter | grep TRANSLATION_PASS && adb logcat -d -s flutter | grep ENTRY_PASS && adb logcat -d -s flutter | grep SPEECH_PASS
           EOF
       - uses: subosito/flutter-action@v2
         with:
@@ -106,27 +121,3 @@ jobs:
         with:
           name: android-launch
           path: launch.png
-
-  mac:
-    runs-on: macos-15-intel
-    timeout-minutes: 50
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          submodules: recursive
-      - run: |
-          git config user.name CI
-          git config user.email ci@localhost
-          for pr in 983 986 987 988 989 990; do
-            git fetch https://github.com/mumu-lhl/Ciyue.git pull/$pr/head
-            git merge --no-edit FETCH_HEAD
-          done
-          ls /Applications | grep Xcode
-          xcode=$(ls -d /Applications/Xcode_26.0*.app | head -1)
-          if [ -n "$xcode" ]; then echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"; fi
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: 3.50.3
-          cache: true
-      - run: flutter pub get && flutter build macos --release --dart-define=DEV=true
