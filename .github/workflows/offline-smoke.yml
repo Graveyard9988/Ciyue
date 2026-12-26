@@ -13,11 +13,13 @@ jobs:
         with:
           fetch-depth: 0
           submodules: recursive
-      - name: Merge feature snapshots and direction support
+      - name: Merge the current upstream main and the three feature branches
         run: |
           git config user.name "CI"
           git config user.email "ci@localhost"
-          for pr in 983 986 987 988; do
+          git fetch https://github.com/mumu-lhl/Ciyue.git main
+          git merge --no-edit FETCH_HEAD
+          for pr in 986 987 988; do
             git fetch https://github.com/mumu-lhl/Ciyue.git pull/$pr/head
             git merge --no-edit FETCH_HEAD
           done
