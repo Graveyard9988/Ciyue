@@ -38,9 +38,14 @@ def launch():
 
 def seed():
     launch()
-    wait_for(lambda: "history" in shell(f'test -s {DB} && sqlite3 {DB} ".tables" || true'),
-             "Ciyue database")
-    time.sleep(3)
+    # Drift creates the history table before completing the initial migration.
+    # Stopping early can leave indexes behind with user_version still zero.
+    def initialized():
+        sql = "PRAGMA user_version; SELECT count(*) FROM dict_group WHERE id=1;"
+        rows = shell(f'test -s {DB} && sqlite3 {DB} "{sql}" 2>/dev/null || true').splitlines()
+        return len(rows) == 2 and int(rows[0]) > 0 and rows[1] == "1"
+
+    wait_for(initialized, "completed Ciyue migration and default group", timeout=120)
     shell(f"am force-stop {PACKAGE}")
     adb("push", "books", "/data/local/tmp/")
     shell(f"cd {DATA} && cp -R /data/local/tmp/books files/ && "

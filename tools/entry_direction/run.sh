@@ -25,10 +25,11 @@ AVD
 export ANDROID_SERIAL=emulator-5554
 adb start-server
 emulator -avd x -port 5554 -accel on -no-window -no-audio -no-snapshot \
-  -gpu swiftshader_indirect -no-boot-anim >results/emulator.log 2>&1 &
+  -gpu swiftshader_indirect -no-boot-anim -no-metrics </dev/null >results/emulator.log 2>&1 &
 pid=$!
 cleanup() {
   timeout 15 adb logcat -d >results/logcat.txt || true
+  tail -35 results/emulator.log
   kill "$pid" || true
 }
 trap cleanup EXIT
