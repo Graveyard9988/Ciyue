@@ -16,7 +16,7 @@ MODES = {"auto": 80, "rtl": 140, "ltr": 200}
 
 
 def adb(*args, stdin=None):
-    return subprocess.check_output(["adb", *args], input=stdin, timeout=60).decode().strip()
+    return subprocess.check_output(["adb", *args], input=stdin, timeout=120).decode().strip()
 
 
 def shell(command):
@@ -115,12 +115,25 @@ def main(version):
 
     wait_for(active, version)
     seed()
-    time.sleep(5)
-    screenshot().save(OUT / "home.png")
+    # Wait for the history row instead of tapping during the Flutter splash.
+    def home_ready():
+        screen = screenshot()
+        screen.save(OUT / "home.png")
+        return sum(screen.crop((94, 250, 138, 282)).convert("L").histogram()[:100]) > 30
+
+    wait_for(home_ready, "bus in search history", timeout=120)
+    pid = shell(f"pidof {PACKAGE}").split()[0]
     shell("input tap 112 265")
-    wait_for(lambda: "WebViewFactory: Loading com.android.webview version " + version
-             in adb("logcat", "-d", "-s", "WebViewFactory:I"), "WebViewFactory")
-    time.sleep(5)
+    expected = f"Loading com.android.webview version {version} ("
+    wait_for(lambda: expected in adb("logcat", "-d", f"--pid={pid}", "-s", "WebViewFactory:I"),
+             "WebViewFactory in Ciyue", timeout=120)
+
+    def entry_ready():
+        screen = screenshot()
+        screen.save(OUT / "initial.png")
+        return sum(screen.crop((10, 435, 308, 480)).convert("L").histogram()[:100]) > 100
+
+    wait_for(entry_ready, "native definition", timeout=120)
     failures = []
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
         for mode in MODES:
@@ -132,7 +145,7 @@ def main(version):
                 status = "FAIL"
             print(version, mode, status, flush=True)
             print(f"- WebView {version} / {mode}: {status}", file=summary, flush=True)
-    if failures or not active() or not shell(f"pidof {PACKAGE}"):
+    if failures or not active() or pid not in shell(f"pidof {PACKAGE}").split():
         raise SystemExit(f"Entry checks failed: {failures}")
 
 
