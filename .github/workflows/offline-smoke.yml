@@ -17,11 +17,40 @@ jobs:
         run: |
           git config user.name "CI"
           git config user.email "ci@localhost"
-          git fetch https://github.com/mumu-lhl/Ciyue.git pull/983/head
-          git merge --no-edit FETCH_HEAD
-          git merge --no-edit deb455197e5ae27072d200725e9473f00cc9292b
-          git merge --no-edit d8d5d4f1d01964bdc5a9e00900dcf6e04c2e4df0
-          git merge --no-edit da539cc99f85a8adb64148d2858f5a159a7049ff
+          for pr in 983 989 990 986 987 988; do
+            git fetch https://github.com/mumu-lhl/Ciyue.git pull/$pr/head
+            git merge --no-edit FETCH_HEAD
+          done
+          sed -i '1i import "package:ciyue/services/bergamot/language_packs.dart" as packs;\nimport "package:ciyue/services/bergamot/local_engine.dart" as local;\nimport "package:ciyue/services/neural_voice.dart" as speech;\nimport "package:dio/dio.dart" as net;' lib/main.dart
+          sed -i '/^void main(List<String> args) async {/a\  Future.delayed(const Duration(seconds: 15), offlineSmoke);' lib/main.dart
+          cat >> lib/main.dart <<'EOF'
+          Future<void> offlineSmoke() async {
+            try {
+              await packs.installPairs(["en-fa","fa-en"],net.CancelToken(),(i,t)=>print("PACK $i/$t"));
+              final fa=await local.translateLocally(["Hello, how are you?"],"auto","fa");
+              final en=await local.translateLocally(fa,"fa","en");
+              print("TRANSLATION $fa $en");
+              if (!RegExp("[آ-ی]").hasMatch(fa.single)|| !RegExp("[a-zA-Z]").hasMatch(en.single)) throw StateError("bad result");
+              print("TRANSLATION_PASS");
+            } catch(e,s){print("TRANSLATION_FAIL $e $s");}
+            try {
+              await speech.installVoice("fa_IR-amir-medium");
+              final audio=await speech.neuralAudio("سلام دنیا","fa");
+              if(audio==null||audio.length<1000) throw StateError("bad WAV");
+              print("SPEECH_PASS ${audio.length}");
+            }catch(e,s){print("SPEECH_FAIL $e $s");}
+            print("SMOKE_DONE");
+          }
+          EOF
+          cat > check.sh <<'EOF'
+          for i in $(seq 1 100); do
+            adb logcat -d -s flutter | grep -q SMOKE_DONE && break
+            sleep 5
+          done
+          adb logcat -d -s flutter | tail -100
+          adb logcat -b crash -d
+          adb logcat -d -s flutter | grep TRANSLATION_PASS && adb logcat -d -s flutter | grep SPEECH_PASS
+          EOF
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.50.3
@@ -49,8 +78,9 @@ jobs:
             adb shell uiautomator dump /sdcard/view.xml
             adb shell cat /sdcard/view.xml
             adb exec-out screencap -p > launch.png
-            adb logcat -b crash -d
+            bash check.sh
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
           name: android-launch
           path: launch.png
