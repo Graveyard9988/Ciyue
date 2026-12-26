@@ -52,11 +52,12 @@ jobs:
               final engines=speech.engineNames(await flutterTts.getEngines as List);
               print("ENGINES $engines");
               if(!engines.contains(speech.sherpaPackage))throw StateError("missing SherpaTTS");
-              await flutterTts.setEngine(speech.sherpaPackage).timeout(const Duration(seconds:25));
+              await flutterTts.setEngine(speech.sherpaPackage).timeout(const Duration(seconds:65));
               await settings.setTTSEngine(speech.sherpaPackage);
               if(settings.ttsEngine!=speech.sherpaPackage)throw StateError("setting not persisted");
               final lang=await flutterTts.setLanguage("fa-IR");
               print("LANG $lang");
+              if(lang!=1)throw StateError("missing Persian");
               if(lang==1){
                 await flutterTts.awaitSynthCompletion(true);
                 final wav=File("${Directory.systemTemp.path}/external-test.wav");
@@ -78,7 +79,7 @@ jobs:
           done
           adb logcat -d -s flutter | tail -100
           adb logcat -b crash -d
-          adb logcat -d -s flutter | grep TRANSLATION_PASS && adb logcat -d -s flutter | grep ENTRY_PASS && adb logcat -d -s flutter | grep SPEECH_PASS
+          adb logcat -d -s flutter | grep TRANSLATION_PASS && adb logcat -d -s flutter | grep ENTRY_PASS && adb logcat -d -s flutter | grep SPEECH_PASS && adb logcat -d -s flutter | grep PERSIAN_PASS
           EOF
       - uses: subosito/flutter-action@v2
         with:
@@ -93,9 +94,6 @@ jobs:
           git clone --no-checkout https://github.com/woheller69/ttsEngine.git /tmp/external-tts
           cd /tmp/external-tts
           git checkout --detach ce6a45cfea557ce3fc9080f92be3d7bdc795bb61
-          bash gradlew --no-daemon :app:assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/sherpa.apk"
-          unzip -l "$GITHUB_WORKSPACE/sherpa.apk" | grep 'lib/x86_64/' | head
           curl -fL --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fa_IR-amir-medium-int8.tar.bz2 -o amir.tar.bz2
           echo "b79dbf0b6b9629a36fd541bfda83817ec12e2697557d87b918638445971eac46  amir.tar.bz2" | sha256sum -c -
           tar xjf amir.tar.bz2
@@ -103,6 +101,28 @@ jobs:
           cp vits-piper-fa_IR-amir-medium-int8/*.onnx "$GITHUB_WORKSPACE/modelDir/model.onnx"
           cp vits-piper-fa_IR-amir-medium-int8/tokens.txt "$GITHUB_WORKSPACE/modelDir/"
           printf 'fas\nfa_IR-amir-medium\n' > "$GITHUB_WORKSPACE/modelDir/lang"
+          mkdir -p app/src/debug/assets
+          cp -r "$GITHUB_WORKSPACE/modelDir" app/src/debug/assets/
+          python3 - <<'PY'
+          from pathlib import Path
+          p=next(Path("app/src/main").rglob("TtsService.kt"))
+          s=p.read_text().replace("super.onCreate()",'''super.onCreate()
+                  val folder = java.io.File(getExternalFilesDir(null), "fas")
+                  if (!folder.exists()) {
+                      folder.mkdirs()
+                      for (file in listOf("model.onnx","tokens.txt")) {
+                          assets.open("modelDir/" + file).use { input ->
+                              java.io.File(folder,file).outputStream().use { output -> input.copyTo(output) }
+                          }
+                      }
+                      LangDB.getInstance(this).addLanguage("fa_IR-amir-medium","fas","",0,1.0f,1.0f,"vits-piper")
+                      PreferenceHelper(this).setCurrentLanguage("fas")
+                  }''')
+          p.write_text(s)
+          PY
+          bash gradlew --no-daemon :app:assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/sherpa.apk"
+          unzip -l "$GITHUB_WORKSPACE/sherpa.apk" | grep 'lib/x86_64/' | head
       - run: flutter pub get && flutter build apk --debug --flavor common --target-platform android-x64
       - name: Enable KVM
         run: |
@@ -139,9 +159,6 @@ jobs:
             timeout 20 adb shell input keyevent 82
             adb shell getprop ro.product.cpu.abilist
             timeout 90 adb install sherpa.apk
-            adb shell mkdir -p /sdcard/Android/data/org.woheller69.ttsengine/files
-            adb push modelDir /sdcard/Android/data/org.woheller69.ttsengine/files/
-            adb shell ls -al /sdcard/Android/data/org.woheller69.ttsengine/files/modelDir
             timeout 90 adb install build/app/outputs/flutter-apk/app-common-debug.apk
             timeout 45 adb shell am start -W -n org.eu.mumulhl.ciyue/org.eu.mumulhl.ciyue.MainActivity
             sleep 12
