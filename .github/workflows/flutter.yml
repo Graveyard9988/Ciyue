@@ -1,11 +1,11 @@
-name: Dual Bluetooth
+name: Android 989
 on:
   push:
     paths: [.github/workflows/flutter.yml]
 permissions:
   contents: read
 jobs:
-  device:
+  bluetooth:
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -21,7 +21,13 @@ jobs:
         with:
           flutter-version: 3.50.3
           cache: true
+      - uses: actions/cache/restore@v4
+        id: apk
+        with:
+          key: probe-bt-3b678c82
+          path: build/app/outputs/flutter-apk/app-common-debug.apk
       - name: Build debug app with channel probe
+        if: steps.apk.outputs.cache-hit != 'true'
         run: |
           cat > lib/probe.dart <<'DART'
           import 'dart:io';
@@ -61,13 +67,18 @@ jobs:
           sed -i '/conversation = ConversationAudio(this/a\        intent.getStringExtra("bond")?.let { address -> android.util.Log.i("PairProbe", "requested=" + getSystemService(android.bluetooth.BluetoothManager::class.java).adapter.getRemoteDevice(address).createBond()) }' android/app/src/main/kotlin/org/eu/mumulhl/ciyue/MainActivity.kt
           flutter pub get
           flutter build apk --debug --flavor common --target-platform android-x64 -t lib/probe.dart
+      - uses: actions/cache/save@v4
+        if: steps.apk.outputs.cache-hit != 'true'
+        with:
+          key: probe-bt-3b678c82
+          path: build/app/outputs/flutter-apk/app-common-debug.apk
       - name: Boot two Android devices
         run: |
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$PATH"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           image='system-images;android-36;google_apis;x86_64'
-          sdkmanager emulator "$image"
+          sdkmanager platform-tools emulator "$image"
           pkg=org.eu.mumulhl.ciyue
           for p in 5554 5556; do
             echo no | avdmanager create avd -n "bt$p" -k "$image"
@@ -108,3 +119,125 @@ jobs:
             if grep -q 'LINK PASS' /tmp/msg5554 && grep -q 'LINK PASS' /tmp/msg5556; then exit 0; fi
           done
           exit 1
+
+  audio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.3
+          cache: true
+      - uses: actions/cache/restore@v4
+        id: apk
+        with:
+          key: probe-mic-3b678c82
+          path: build/app/outputs/flutter-apk/app-common-debug.apk
+      - name: Build debug app with channel probe
+        if: steps.apk.outputs.cache-hit != 'true'
+        run: |
+          cat > lib/probe.dart <<'DART'
+          import 'dart:io';
+          import 'dart:typed_data';
+          import 'package:flutter/services.dart';
+          import 'package:flutter/widgets.dart';
+          import 'services/whisper.dart';
+          void main() async {
+            WidgetsFlutterBinding.ensureInitialized();
+            runApp(const SizedBox());
+            const ch=MethodChannel('ciyue/conversation');
+            final path=Directory.systemTemp.path;
+            print('PROBE start $path');
+            try {
+              final peers=await ch.invokeMapMethod('peerDevices');
+              print('PROBE bonded ${peers?.length}');
+              await ch.invokeMethod('peerClose');
+              for(final m in ['peerHost','peerJoin','peerSend']){
+                try {await ch.invokeMethod(m,'00:00:00:00:00:00'); throw StateError(m);}
+                on PlatformException catch(e){if(e.code!='peer') rethrow;}
+              }
+              print('PROBE bluetooth PASS');
+            }catch(e){print('PROBE bluetooth FAIL $e');}
+            Uint8List? mic;
+            try {
+              mic=await ch.invokeMethod<Uint8List>('capture').timeout(const Duration(seconds:32));
+              print('PROBE mic bytes ${mic?.length}');
+            }catch(e){print('PROBE mic FAIL $e');}
+            try {
+              final bytes=await File('$path/speech.raw').readAsBytes();
+              final result=await decodeSpeech(path,Int16List.view(bytes.buffer,bytes.offsetInBytes,bytes.length~/2),'en');
+              print('PROBE whisper ${result.text}');
+              if(result.text.toLowerCase().contains('english')) print('PROBE whisper PASS');
+              if(mic!=null){
+                final b=mic;
+                final r=await decodeSpeech(path,Int16List.view(b.buffer,b.offsetInBytes,b.length~/2),'en');
+                print('PROBE captured ${r.text}');
+                if(r.text.toLowerCase().contains('english')) print('PROBE mic PASS');
+              }
+            }catch(e,s){print('PROBE whisper FAIL $e $s');}
+            print('PROBE done');
+          }
+          DART
+          flutter pub get
+          flutter build apk --debug --flavor common --target-platform android-x64 -t lib/probe.dart
+      - uses: actions/cache/save@v4
+        if: steps.apk.outputs.cache-hit != 'true'
+        with:
+          key: probe-mic-3b678c82
+          path: build/app/outputs/flutter-apk/app-common-debug.apk
+      - name: Prepare model and emulator
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y pulseaudio pulseaudio-utils espeak-ng sox
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          cd /tmp
+          curl -fLsS --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.tar.bz2 -o tiny.tar.bz2
+          echo "c46116994e539aa165266d96b325252728429c12535eb9d8b6a2b10f129e66b1  tiny.tar.bz2" | sha256sum -c
+          tar xjf tiny.tar.bz2
+          espeak-ng -v en-us -s 145 -w sample.wav 'Hello, this is an English conversation. I am learning English today.'
+          sox sample.wav -r 16000 -c 1 -b 16 -e signed-integer speech.raw pad 0.4 1.6
+          sox sample.wav loop.wav pad 0.4 1.6 repeat 50
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          sdkmanager platform-tools emulator 'system-images;android-35;google_apis;x86_64'
+          echo no | avdmanager create avd -n convo -k 'system-images;android-35;google_apis;x86_64'
+      - name: Record and decode
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=voice
+          pactl set-default-source voice.monitor
+          export QEMU_AUDIO_DRV=pa
+          "$ANDROID_HOME/emulator/emulator" @convo -no-window -no-snapshot -gpu swiftshader_indirect -no-boot-anim -memory 4096  > /tmp/emu.log 2>&1 &
+          trap 'tail -30 /tmp/emu.log; adb logcat -d | grep -E "PROBE|FATAL|UnsatisfiedLink|AndroidRuntime|onnxruntime" | tail -60 || true' EXIT
+          timeout 180 adb wait-for-device
+          timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
+          adb shell input keyevent 82
+          adb install -g build/app/outputs/flutter-apk/app-common-debug.apk
+          pkg=org.eu.mumulhl.ciyue
+          adb shell pm grant $pkg android.permission.RECORD_AUDIO
+          adb shell pm grant $pkg android.permission.BLUETOOTH_CONNECT
+          adb shell svc bluetooth enable
+          adb shell dumpsys bluetooth_manager | head -20
+          adb shell run-as $pkg mkdir -p cache
+          for f in encoder.int8.onnx decoder.int8.onnx tokens.txt; do
+            adb shell -T "run-as $pkg sh -c 'cat > cache/$f'" < /tmp/sherpa-onnx-whisper-tiny/tiny-$f
+          done
+          adb shell -T "run-as $pkg sh -c 'cat > cache/speech.raw'" < /tmp/speech.raw
+          adb shell run-as $pkg ls -l cache
+          adb emu avd hostmicon || true
+          pactl list short sources
+          paplay --device=voice /tmp/loop.wav &
+          adb shell am start -n $pkg/.MainActivity
+          for i in {1..100}; do adb logcat -d -s flutter > /tmp/result; if grep -q 'PROBE done' /tmp/result; then break; fi; sleep 3; done
+          grep 'PROBE bluetooth PASS' /tmp/result
+          grep 'PROBE whisper PASS' /tmp/result
+          grep 'PROBE mic PASS' /tmp/result
