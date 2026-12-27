@@ -84,8 +84,10 @@ jobs:
       fail-fast: false
       matrix:
         api: [31, 35]
+        rate: [44100, 48000]
     env:
       DRIVER: grpc
+      RATE: ${{ matrix.rate }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -130,7 +132,7 @@ jobs:
           if [ "$DRIVER" = pulse ]; then opts="-audio pa"; fi
           if [ "$DRIVER" = grpc ]; then opts=""; fi
           "$ANDROID_HOME/emulator/emulator" -help-audio || true
-          sox /tmp/sample.wav -r 44100 -c 1 -b 16 -e signed-integer /tmp/feed.raw pad 0.75 1.6
+          sox /tmp/sample.wav -r "$RATE" -c 1 -b 16 -e signed-integer /tmp/feed.raw pad 0.75 1.6
           "$ANDROID_HOME/emulator/emulator" @convo $opts -verbose -grpc-use-token -no-window -no-snapshot -gpu swiftshader_indirect -no-boot-anim -memory 4096  > /tmp/emu.log 2>&1 &
           sleep 3
           tail -10 /tmp/emu.log
@@ -181,16 +183,17 @@ jobs:
           cfg=dict(l.strip().split('=',1) for l in files[0].read_text().splitlines() if '=' in l)
           token=cfg['grpc.token']
           audio=open('/tmp/feed.raw','rb').read()
-          fmt=pb.Format(rate=44100,format=1,mode=1)
+          fmt=pb.Format(rate=int(os.environ["RATE"]),format=1,mode=0)
           def feed():
               for _ in range(4):
                   for i in range(0,len(audio),1764):
                       yield pb.Packet(format=fmt,audio=audio[i:i+1764]).SerializeToString()
-                      time.sleep(.0198)
+                      time.sleep(.0002)
           channel=grpc.insecure_channel('127.0.0.1:'+cfg['grpc.port'])
           send=channel.stream_unary('/android.emulation.control.EmulatorController/injectAudio')
           send(feed(),timeout=36,metadata=(('authorization','Bearer '+token),))
           PY
+          adb shell 'cat /proc/asound/pcm; cat /proc/asound/card0/pcm0c/sub0/status' || true
           adb shell am start -n $pkg/.MainActivity
           for i in {1..50}; do if adb logcat -d -s flutter | grep -q 'PROBE start'; then break; fi; sleep .1; done
           /tmp/mic/bin/python -u /tmp/inject.py &
@@ -203,4 +206,12 @@ jobs:
           adb logcat -d | grep -Ei 'AudioRecord|audio_hw|microphone' | tail -15 || true
           grep 'PROBE bluetooth PASS' /tmp/result
           grep 'PROBE whisper PASS' /tmp/result
-          grep 'PROBE mic PASS' /tmp/result
+          if ! grep 'PROBE mic PASS' /tmp/result; then
+            adb shell 'timeout 9 tinycap /data/local/tmp/input.wav -D 0 -d 0 -r 48000 -c 2 -b 16 -t 7' &
+            sleep 1
+            /tmp/mic/bin/python -u /tmp/inject.py &
+            sleep 10
+            adb pull /data/local/tmp/input.wav /tmp/input.wav || true
+            sox /tmp/input.wav -n stat || true
+            exit 1
+          fi
