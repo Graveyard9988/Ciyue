@@ -1,4 +1,4 @@
-name: Ciyue voice companion
+name: Verify Ciyue voice replacement fcba5e55
 on:
   push:
     branches: [ci/voice-replacement-994]
