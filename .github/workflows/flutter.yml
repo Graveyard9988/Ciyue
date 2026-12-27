@@ -5,147 +5,13 @@ on:
 permissions:
   contents: read
 jobs:
-  bluetooth:
-    runs-on: ubuntu-latest
-    timeout-minutes: 50
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          submodules: recursive
-          persist-credentials: false
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 21
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: 3.50.3
-          cache: true
-      - uses: actions/cache/restore@v4
-        id: apk
-        with:
-          key: probe-bt-3b678c82
-          path: build/app/outputs/flutter-apk/app-common-debug.apk
-      - name: Build debug app with channel probe
-        if: steps.apk.outputs.cache-hit != 'true'
-        run: |
-          cat > lib/probe.dart <<'DART'
-          import 'dart:io';
-          import 'dart:async';
-          import 'package:flutter/widgets.dart';
-          import 'package:flutter/services.dart';
-          void main() async {
-            WidgetsFlutterBinding.ensureInitialized();
-            runApp(const SizedBox());
-            const ch=MethodChannel('ciyue/conversation');
-            final host=File('${Directory.systemTemp.path}/host').existsSync();
-            final connected=Completer<void>(), received=Completer<void>();
-            ch.setMethodCallHandler((call) async {
-              print('LINK event ${call.arguments}');
-              if(call.arguments=='connected')connected.complete();
-              if(call.arguments==(host?'en:Hello':'fa:سلام'))received.complete();
-            });
-            for(int i=0;i<100;i++){
-              final devices=await ch.invokeMapMethod<String,String>('peerDevices');
-              if(devices!=null && devices.length==1){
-                print('LINK bonded');
-                if(!host)await Future.delayed(const Duration(seconds:6));
-                await ch.invokeMethod(host?'peerHost':'peerJoin',devices.keys.first);
-                await connected.future;
-                await ch.invokeMethod('peerSend',host?'fa:سلام':'en:Hello');
-                await received.future;
-                print('LINK PASS');
-                await Future.delayed(const Duration(seconds:5));
-                await ch.invokeMethod('peerClose');
-                return;
-              }
-              await Future.delayed(const Duration(seconds:2));
-            }
-            print('LINK no bond');
-          }
-          DART
-          sed -i '/conversation = ConversationAudio(this/a\        intent.getStringExtra("bond")?.let { address -> android.util.Log.i("PairProbe", "requested=" + getSystemService(android.bluetooth.BluetoothManager::class.java).adapter.getRemoteDevice(address).createBond()) }' android/app/src/main/kotlin/org/eu/mumulhl/ciyue/MainActivity.kt
-          flutter pub get
-          flutter build apk --debug --flavor common --target-platform android-x64 -t lib/probe.dart
-      - uses: actions/cache/save@v4
-        if: steps.apk.outputs.cache-hit != 'true'
-        with:
-          key: probe-bt-3b678c82
-          path: build/app/outputs/flutter-apk/app-common-debug.apk
-      - name: Boot two Android devices
-        run: |
-          sudo chgrp "$(id -gn)" /dev/kvm
-          sudo chmod g+rw /dev/kvm
-          export ANDROID_AVD_HOME="$HOME/.android/avd"
-          mkdir -p "$ANDROID_AVD_HOME"
-          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
-          image='system-images;android-36;google_apis;x86_64'
-          sdkmanager platform-tools emulator "$image"
-          pkg=org.eu.mumulhl.ciyue
-          for p in 5554 5556; do
-            echo no | avdmanager create avd -n "bt$p" -k "$image"
-            ls -la "$ANDROID_AVD_HOME"
-            emulator -list-avds
-            emulator @bt$p -port $p -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim -memory 2048 > /tmp/emu$p 2>&1 &
-            export ANDROID_SERIAL=emulator-$p
-            timeout 180 adb wait-for-device || { tail /tmp/emu$p; exit 1; }
-            timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
-            adb shell input keyevent 82
-            adb shell svc power stayon true
-            adb shell settings put system screen_off_timeout 1800000
-            adb install -g build/app/outputs/flutter-apk/app-common-debug.apk
-            adb shell pm grant $pkg android.permission.BLUETOOTH_CONNECT
-            adb shell svc bluetooth enable
-            sleep 5
-            adb shell dumpsys bluetooth_manager > /tmp/bt$p
-            head -20 /tmp/bt$p
-          done
-          find "$ANDROID_HOME/emulator" -name 'netsim*'
-          "$ANDROID_HOME/emulator/netsim" devices || true
-          "$ANDROID_HOME/emulator/netsim-cli" devices || true
-          trap 'for p in 5554 5556; do adb -s emulator-$p logcat -d | grep -E "LINK |PairProbe|FATAL EXCEPTION|BondStateMachine|E/flutter" | tail -35 || true; done' EXIT
-          export ANDROID_SERIAL=emulator-5554
-          addr=$(adb shell settings get secure bluetooth_address | tr -d '\r')
-          echo "Host $addr"
-          if [[ "$addr" != *:* ]]; then
-            adb root
-            adb wait-for-device
-            addr=$(adb shell 'cat /data/misc/apexdata/com.android.btservices/bt_config.conf /data/misc/bluedroid/bt_config.conf 2>/dev/null' | grep -im1 '^Address = ' | cut -d' ' -f3 | tr -d '\r')
-          fi
-          echo "Testing host $addr"
-          [[ "$addr" == *:* ]]
-          adb shell run-as $pkg mkdir -p code_cache
-          adb shell run-as $pkg touch code_cache/host
-          adb shell am start -n $pkg/.MainActivity
-          sleep 5
-          adb -s emulator-5556 shell am start -n $pkg/.MainActivity --es bond "$addr"
-          sleep 8
-          for i in {1..16}; do
-            for p in 5554 5556; do
-              export ANDROID_SERIAL=emulator-$p
-              adb shell rm -f /sdcard/window.xml
-              adb shell uiautomator dump /sdcard/window.xml >/dev/null || continue
-              adb shell test -s /sdcard/window.xml || continue
-              adb exec-out cat /sdcard/window.xml | python3 -c '
-          import xml.etree.ElementTree as ET,re,subprocess,sys
-          try: nodes=list(ET.parse(sys.stdin).iter("node"))
-          except ET.ParseError: sys.exit()
-          print([n.get("text") for n in nodes if n.get("text") and not any(c.isdigit() for c in n.get("text"))][:15])
-          for n in nodes:
-              if n.get("text","").lower() in ("pair","pair device","pair & connect","pairing request") and n.get("package") in ["com.android.settings","com.android.systemui"]:
-                  x,y,r,b=map(int,re.findall(r"\d+",n.get("bounds")))
-                  subprocess.run(["adb","shell","input","tap",str((x+r)//2),str((y+b)//2)])
-          '
-              adb logcat -d -s flutter > /tmp/msg$p
-              if [ "$i" = 2 ] && ! grep -q "LINK bonded" /tmp/msg$p; then adb shell cmd statusbar expand-notifications; fi
-              if [ "$i" = 5 ]; then adb shell cmd statusbar collapse; fi
-            done
-            if grep -q 'LINK PASS' /tmp/msg5554 && grep -q 'LINK PASS' /tmp/msg5556; then exit 0; fi
-          done
-          exit 1
-
   audio:
+    strategy:
+      fail-fast: false
+      matrix:
+        driver: [pulse, grpc]
+    env:
+      DRIVER: ${{ matrix.driver }}
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -243,8 +109,14 @@ jobs:
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=voice
           pactl set-default-source voice.monitor
-          export PULSE_SOURCE=voice.monitor
+          export PULSE_SERVER="unix:$(pactl info | sed -n 's/^Server String: //p' | sed 's/^unix://')"
+          export PULSE_SOURCE=voice.monitor QEMU_PA_SOURCE=voice.monitor QEMU_PA_SERVER="$PULSE_SERVER"
+          pactl info
+          sed -i '/^hw.audioInput/d;/^hw.audioOutput/d' "$ANDROID_AVD_HOME/convo.avd/config.ini"
+          printf 'hw.audioInput=yes\nhw.audioOutput=yes\n' >> "$ANDROID_AVD_HOME/convo.avd/config.ini"
+          export LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libpulse.so.0
           "$ANDROID_HOME/emulator/emulator" @convo -grpc-use-token -no-window -no-snapshot -gpu swiftshader_indirect -no-boot-anim -memory 4096  > /tmp/emu.log 2>&1 &
+          unset LD_PRELOAD
           trap 'tail -30 /tmp/emu.log; timeout 8 adb logcat -d | grep -E "PROBE|FATAL|UnsatisfiedLink|AndroidRuntime|onnxruntime" | tail -60 || true' EXIT
           timeout 120 adb wait-for-device
           timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
@@ -261,7 +133,8 @@ jobs:
           done
           adb shell -T "run-as $pkg sh -c 'cat > code_cache/speech.raw'" < /tmp/speech.raw
           adb shell run-as $pkg ls -l code_cache
-          adb emu avd hostmicoff || true
+          adb emu avd hostmicon || true
+          paplay --device=voice /tmp/loop.wav &
           pactl list short sources
 
           sleep 2
@@ -269,6 +142,7 @@ jobs:
           pactl list short sink-inputs
           for id in $(pactl list short source-outputs | cut -f1); do pactl move-source-output "$id" voice.monitor || true; done
           find "$ANDROID_HOME/emulator" -name '*.proto' | head -30
+          head -45 /tmp/emu.log
           grep -iE 'audio|pulse|microphone' /tmp/emu.log || true
           adb shell cmd sensor_privacy disable 0 microphone || true
           python3 -m venv /tmp/mic
@@ -288,19 +162,24 @@ jobs:
           cfg=dict(l.strip().split('=',1) for l in files[0].read_text().splitlines() if '=' in l)
           token=cfg['grpc.token']
           audio=open('/tmp/speech.raw','rb').read()
-          fmt=pb.Format(rate=16000,format=1,mode=1)
+          fmt=pb.Format(rate=16000,format=1,mode=0)
           def feed():
               for _ in range(4):
                   for i in range(0,len(audio),640):
                       yield pb.Packet(format=fmt,audio=audio[i:i+640]).SerializeToString()
-                      time.sleep(.0198)
+                      time.sleep(.003)
           channel=grpc.insecure_channel('127.0.0.1:'+cfg['grpc.port'])
           send=channel.stream_unary('/android.emulation.control.EmulatorController/injectAudio')
           send(feed(),timeout=36,metadata=(('authorization','Bearer '+token),))
           PY
-          /tmp/mic/bin/python -u /tmp/inject.py &
-          sleep 1
           adb shell am start -n $pkg/.MainActivity
+          for i in {1..50}; do if adb logcat -d -s flutter | grep -q 'PROBE bluetooth PASS'; then break; fi; sleep .2; done
+          if [ "$DRIVER" = grpc ]; then
+            /tmp/mic/bin/python -u /tmp/inject.py &
+          fi
+          sleep 2
+          pactl list short source-outputs
+          adb shell dumpsys audio | grep -iE 'silenced|recording config|AudioRecordingConfiguration' | tail -12 || true
           for i in {1..60}; do adb logcat -d -s flutter > /tmp/result; if grep -q 'PROBE done' /tmp/result; then break; fi; sleep 3; done
           pactl list short source-outputs
           adb logcat -d | grep -Ei 'AudioRecord|audio_hw|microphone' | tail -15 || true
