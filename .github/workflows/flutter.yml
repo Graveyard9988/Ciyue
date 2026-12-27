@@ -5,13 +5,7 @@ on:
 permissions:
   contents: read
 jobs:
-  audio:
-    strategy:
-      fail-fast: false
-      matrix:
-        driver: [alsa, grpc, pulse]
-    env:
-      DRIVER: ${{ matrix.driver }}
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -30,7 +24,7 @@ jobs:
       - uses: actions/cache/restore@v4
         id: apk
         with:
-          key: probe-mic-3b678c82
+          key: probe-aligned-3b678c82
           path: build/app/outputs/flutter-apk/app-common-debug.apk
       - name: Build debug app with channel probe
         if: steps.apk.outputs.cache-hit != 'true'
@@ -69,7 +63,7 @@ jobs:
               if(result.text.toLowerCase().contains('english')) print('PROBE whisper PASS');
               if(mic!=null){
                 final b=mic;
-                final r=await decodeSpeech(path,Int16List.view(b.buffer,b.offsetInBytes,b.length~/2),'en');
+                final r=await decodeSpeech(path,Int16List.view(Uint8List.fromList(b).buffer),'en');
                 print('PROBE captured ${r.text}');
                 if(r.text.toLowerCase().contains('english')) print('PROBE mic PASS');
               }
@@ -82,8 +76,24 @@ jobs:
       - uses: actions/cache/save@v4
         if: steps.apk.outputs.cache-hit != 'true'
         with:
-          key: probe-mic-3b678c82
+          key: probe-aligned-3b678c82
           path: build/app/outputs/flutter-apk/app-common-debug.apk
+  audio:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [31, 35]
+    env:
+      DRIVER: grpc
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/cache/restore@v4
+        with:
+          key: probe-aligned-3b678c82
+          path: build/app/outputs/flutter-apk/app-common-debug.apk
+          fail-on-cache-miss: true
       - name: Prepare model and emulator
         run: |
           sudo apt-get update -qq
@@ -101,8 +111,8 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
-          sdkmanager platform-tools emulator 'system-images;android-31;google_apis;x86_64'
-          echo no | avdmanager create avd -n convo -k 'system-images;android-31;google_apis;x86_64'
+          sdkmanager platform-tools emulator 'system-images;android-${{ matrix.api }};google_apis;x86_64'
+          echo no | avdmanager create avd -n convo -k 'system-images;android-${{ matrix.api }};google_apis;x86_64'
       - name: Record and decode
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
@@ -120,7 +130,7 @@ jobs:
           if [ "$DRIVER" = pulse ]; then opts="-audio pa"; fi
           if [ "$DRIVER" = grpc ]; then opts=""; fi
           "$ANDROID_HOME/emulator/emulator" -help-audio || true
-          sox /tmp/sample.wav -r 44100 -c 1 -b 16 -e signed-integer /tmp/feed.raw pad 0.15 1.6
+          sox /tmp/sample.wav -r 44100 -c 1 -b 16 -e signed-integer /tmp/feed.raw pad 0.75 1.6
           "$ANDROID_HOME/emulator/emulator" @convo $opts -verbose -grpc-use-token -no-window -no-snapshot -gpu swiftshader_indirect -no-boot-anim -memory 4096  > /tmp/emu.log 2>&1 &
           sleep 3
           tail -10 /tmp/emu.log
@@ -181,9 +191,9 @@ jobs:
           send=channel.stream_unary('/android.emulation.control.EmulatorController/injectAudio')
           send(feed(),timeout=36,metadata=(('authorization','Bearer '+token),))
           PY
-          if [ "$DRIVER" = grpc ]; then /tmp/mic/bin/python -u /tmp/inject.py & fi
           adb shell am start -n $pkg/.MainActivity
-          for i in {1..50}; do if adb logcat -d -s flutter | grep -q 'PROBE bluetooth PASS'; then break; fi; sleep .2; done
+          for i in {1..50}; do if adb logcat -d -s flutter | grep -q 'PROBE start'; then break; fi; sleep .1; done
+          /tmp/mic/bin/python -u /tmp/inject.py &
 
           sleep 2
           pactl list short source-outputs
