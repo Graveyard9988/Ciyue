@@ -31,7 +31,7 @@ jobs:
             git fetch https://github.com/mumu-lhl/Ciyue.git pull/$pr/head
             git merge --no-edit FETCH_HEAD
           done
-          sed -i 's/یِکْ/یِکْ،/g' lib/services/tts.dart test/sherpa_speech_test.dart
+          echo ZGlmZiAtLWdpdCBhL2xpYi9zZXJ2aWNlcy90dHMuZGFydCBiL2xpYi9zZXJ2aWNlcy90dHMuZGFydAppbmRleCA5NGViNzQxLi43MTQ4MWIxIDEwMDY0NAotLS0gYS9saWIvc2VydmljZXMvdHRzLmRhcnQKKysrIGIvbGliL3NlcnZpY2VzL3R0cy5kYXJ0CkBAIC0yOCw3ICsyOCwxMyBAQCBkb3VibGUgZ2V0IHBsYXliYWNrU3BlZWNoUmF0ZSA9PiBfc2hlcnBhCiAKIFN0cmluZyBwZXJzaWFuU3BlZWNoVGV4dChTdHJpbmcgdGV4dCkgewogICBmaW5hbCBub3JtYWxpemVkID0gdGV4dC5yZXBsYWNlQWxsKCLZiiIsICLbjCIpLnJlcGxhY2VBbGwoItmDIiwgItqpIik7Ci0gIHJldHVybiBub3JtYWxpemVkLnJlcGxhY2VBbGxNYXBwZWQoCisgIC8vIFBpcGVyIGNhbiBkcm9wIHRoZSBmaW5hbCAvay8gYmVmb3JlIGFub3RoZXIgd29yZC4gR2l2ZSBpdCBhIHByb3NvZGljCisgIC8vIGJvdW5kYXJ5IGluIHRoZSBzcGVlY2ggY29weSBvbmx5LCB3aXRob3V0IGRvdWJsaW5nIGV4aXN0aW5nIHB1bmN0dWF0aW9uLgorICBmaW5hbCBzZXBhcmF0ZWQgPSBub3JtYWxpemVkLnJlcGxhY2VBbGxNYXBwZWQoCisgICAgUmVnRXhwKHIiKF58W1xz2IzYm8KrXSnbjNqpKD89XHMrW2EtekEtWjAtOdiiLduMXSkiKSwKKyAgICAobSkgPT4gIiR7bVsxXX3bjNmQ2qnZktibIiwKKyAgKTsKKyAgcmV0dXJuIHNlcGFyYXRlZC5yZXBsYWNlQWxsTWFwcGVkKAogICAgIFJlZ0V4cChyIihefFtcc9iM2JvCq10pKNuM2ql82KfYs9iqKSg/PSR8W1xz2IzYm8K72J8uIV0pIiksCiAgICAgKG0pID0+ICIke21bMV19JHttWzJdID09ICLbjNqpIiA/ICLbjNmQ2qnZkiIgOiAi2KfZjtiz2KoifSIsCiAgICk7CmRpZmYgLS1naXQgYS90ZXN0L3NoZXJwYV9zcGVlY2hfdGVzdC5kYXJ0IGIvdGVzdC9zaGVycGFfc3BlZWNoX3Rlc3QuZGFydAppbmRleCA5NTc0YzAwLi42N2I3Y2Q5IDEwMDY0NAotLS0gYS90ZXN0L3NoZXJwYV9zcGVlY2hfdGVzdC5kYXJ0CisrKyBiL3Rlc3Qvc2hlcnBhX3NwZWVjaF90ZXN0LmRhcnQKQEAgLTEzLDcgKzEzLDkgQEAgdm9pZCBtYWluKCkgewogICB0ZXN0KCJQZXJzaWFuIHNwZWVjaCBwcmVzZXJ2ZXMgY29tcG91bmRzIGFuZCBleGlzdGluZyB2b3dlbCBtYXJrcyIsICgpIHsKICAgICBjb25zdCB0ZXh0ID0gItmK2YMg2qnYqtin2Kgg2KfYs9iqLiDbjNqp2LTZhtio2YfYjCDYp9iz2KrYp9iv2Iwg24zZkNqp2Iwga2V5Ym9hcmQiOwogICAgIGZpbmFsIHNwb2tlbiA9IHBlcnNpYW5TcGVlY2hUZXh0KHRleHQpOwotICAgIGV4cGVjdChzcG9rZW4sICLbjNmQ2qnZkiDaqdiq2KfYqCDYp9mO2LPYqi4g24zaqdi02YbYqNmH2Iwg2KfYs9iq2KfYr9iMINuM2ZDaqdiMIGtleWJvYXJkIik7CisgICAgZXhwZWN0KHNwb2tlbiwgItuM2ZDaqdmS2Jsg2qnYqtin2Kgg2KfZjtiz2KouINuM2qnYtNmG2KjZh9iMINin2LPYqtin2K/YjCDbjNmQ2qnYjCBrZXlib2FyZCIpOworICAgIGV4cGVjdChwZXJzaWFuU3BlZWNoVGV4dCgi24zaqdiMINuM2qkuIiksICLbjNmQ2qnZktiMINuM2ZDaqdmSLiIpOworICAgIGV4cGVjdChwZXJzaWFuU3BlZWNoVGV4dCgi2KfbjNmGINuM2qkg2KLYstmF2KfbjNi0IiksICLYp9uM2YYg24zZkNqp2ZLYmyDYotiy2YXYp9uM2LQiKTsKICAgICBleHBlY3QocGVyc2lhblNwZWVjaFRleHQoc3Bva2VuKSwgc3Bva2VuKTsKICAgfSk7CiB9Cg== | base64 -d | git apply -
           cat > lib/ui_probe.dart <<'END_FILE'
           import 'package:ciyue/ui/core/word_display/webview_widgets.dart';
           import 'package:ciyue/ui/core/word_display/entry_translation.dart';
@@ -153,7 +153,7 @@ jobs:
            await until(()=>settings.ttsEngine=='org.woheller69.ttsengine','engine',45);
            await delay(2500);
            print("UI_ENGINE ${settings.ttsEngine} ${ttsLanguages.take(18)}");
-           for(final tag in ['fa']){
+           for(final tag in ['en','fa']){
              await tap(inside(TTSLanguages,find.byIcon(Icons.add)));
              bool match(Widget w)=>w is Text && RegExp('^$tag' r'(-|_|$)').hasMatch(w.data??'');
              if(find.byType(SimpleDialog).evaluate().isNotEmpty){
@@ -163,10 +163,10 @@ jobs:
              await tap(inside(TTSLanguages,find.byWidgetPredicate(match)).first);
              await delay(1800);
              if(!(settings.ttsLanguage??'').startsWith(tag))throw StateError('language');
-             final passage='probe';
-             for(final mode in ['base','low','mid','high','short']){
-               final forms={'base':['یِکْ،','یِکّ','یِکْ.','یِکْ!'],'low':['یِکِ','یِکْ‌','یَک','یِکـ'],'mid':['یېک','یِکَّ','یِکْ؛','یِکْ:'],'high':['یِکْ ک','یِکْک','یِکْ،','یِکّْ'],'short':['یِکْ','یِک.','یِک،','یِکّ،']}[mode]!;
-               await input(find.byType(TTSSpeechControls),forms.map((v)=>'این $v آزمایش است. من $v کتاب دارم.').join(' '));
+             final passage=tag=='fa'?'این یک آزمایش صدای فارسی است. امروز صبح با دوستم به کتابخانه رفتم و چند صفحه از کتاب تازه را خواندم. پایان آزمایش فارسی.':'This is a test of the English voice. This morning I walked to the library with my friend and read several pages of a new book. End of the English test.';
+             await input(find.byType(TTSSpeechControls),passage);
+             for(final mode in ['base','low','mid','high',if(tag=='fa') 'short']){
+               if(mode=='short')await input(find.byType(TTSSpeechControls),'یک، دو، سه. این یک آزمایش است. یک کتاب روی میز است. من یک سیب دارم.');
                final sliders=inside(TTSSpeechControls,find.byType(Slider));
                for(int n=0;n<2;n++){
                  for(int retry=0;retry<12 && sliders.evaluate().length<2;retry++){
@@ -175,7 +175,7 @@ jobs:
                  final f=sliders.at(n);
                  
                  final slider=f.evaluate().first.widget as Slider;
-                 final value=n==0?0.5:1.0;
+                 final value=n==0?0.5:(mode=='high'?1.3:mode=='low'?0.8:mode=='mid'?1.1:1.0);
                  slider.onChanged!(value);slider.onChangeEnd!(value);
                  await delay(650);
                }
@@ -186,7 +186,7 @@ jobs:
                  await driver.drag(find.byType(ListView).first,const Offset(0,-230));await delay();
                }
                await tap(inside(TTSSpeechControls,find.byIcon(Icons.play_arrow)));
-               await delay(29000);print('UI_END_$key');await delay(1800);
+               await delay(23000);print('UI_END_$key');await delay(1800);
              }
            }
           }
@@ -229,7 +229,7 @@ jobs:
           seen=set();rec=None;passed=[]
           for i in range(1050):
            log=adb('logcat','-d','-s','flutter').decode(errors='ignore')
-           for label in ['UI_ENGINE','UI_DONE','UI_FAIL']+['UI_'+k+'_'+t+'_'+m for t in ['fa'] for m in ['base','low','mid','high','short'] for k in ['BEGIN','END']]: 
+           for label in ['UI_ENGINE','UI_DONE','UI_FAIL']+['UI_'+k+'_'+t+'_'+m for t in ['en','fa'] for m in ['base','low','mid','high','short'] for k in ['BEGIN','END']]: 
             if label in seen or label not in log:continue
             print(label,flush=True);seen.add(label)
             if 'BEGIN_' in label:
@@ -259,7 +259,7 @@ jobs:
           print(log[-8000:])
           print(adb('logcat','-d','-s','VoicePCM','TextToSpeech','TTS','AudioTrack','TtsService').decode(errors='ignore')[-1800:])
           print(adb('logcat','-d','-s','VoicePCM').decode(errors='ignore'))
-          assert 'UI_DONE' in seen and 'UI_FAIL' not in seen and len(passed)==5
+          assert 'UI_DONE' in seen and 'UI_FAIL' not in seen and len(passed)==9
           END_FILE
           cat > capture.py <<'END_FILE'
           import grpc,os,glob,sys
@@ -415,4 +415,3 @@ jobs:
         with:
           name: ui-audio-${{ matrix.fa }}
           path: results/
-
