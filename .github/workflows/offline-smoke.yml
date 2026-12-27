@@ -1,7 +1,7 @@
-name: Ciyue voice companion
+name: Voice caller contract
 on:
   push:
-    branches: [ci/voice-replacement-994]
+    branches: [ci/voice-consent-994]
 permissions:
   contents: read
 jobs:
@@ -11,101 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: fcba5e55ced97917981a942a9e7536fea8cdeec1
-          fetch-depth: 0
-          submodules: recursive
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
           sparse-checkout: companion
-          path: harness
-      - name: Exercise audio settings in the PR checkout
-        run: |
-          cat > lib/ui_probe.dart <<'END_FILE'
-          import 'dart:io';
-          import 'dart:async';
-          import 'package:material_ui/material_ui.dart';
-          import 'package:flutter_test/flutter_test.dart' show find, Finder, LiveWidgetController;
-          import 'package:ciyue/ui/pages/settings/audio.dart';
-          import 'package:ciyue/ui/core/app_dropdown.dart';
-          import 'package:ciyue/core/app_globals.dart';
-          import 'package:ciyue/repositories/settings.dart';
-          Future<void> delay([int ms=800])=>Future.delayed(Duration(milliseconds:ms));
-          final driver=LiveWidgetController(WidgetsBinding.instance);
-          Finder inside(Type t,Finder child)=>find.descendant(of:find.byType(t),matching:child);
-          Future<void> until(bool Function() ok,String label,[int seconds=20])async{
-           for(var i=0;i<seconds*2;i++){if(ok())return;await delay(500);}
-           throw StateError("Timeout $label");
-          }
-          Future<void> tap(Finder f)async{
-           await until(()=>f.evaluate().isNotEmpty,"widget",10);
-           await Scrollable.ensureVisible(f.evaluate().first,alignment:0.45);
-           await delay(450);
-           await driver.tap(f.first);
-           await delay();
-          }
-          Future<void> input(Finder scope,String value)async{
-           final el=find.descendant(of:scope,matching:find.byType(EditableText));
-           await Scrollable.ensureVisible(el.evaluate().first,alignment:0.45);await delay(900);
-           final state=(el.evaluate().first as StatefulElement).state as EditableTextState;
-           state.updateEditingValue(TextEditingValue(text:value,selection:TextSelection.collapsed(offset:value.length)));
-           await delay(400);FocusManager.instance.primaryFocus?.unfocus();await delay();
-          }
-          late NavigatorState nav;
-          Future<void> open(Widget w)async{
-           nav.popUntil((r)=>r.isFirst);await delay();
-           unawaited(nav.push(MaterialPageRoute<void>(builder:(_)=>w)));await delay(1600);
-          }
-          Future<void> audio()async{
-           await open(const AudioSettingsPage());
-           for(int i=0;i<10 && find.byType(TTSEngines).evaluate().isEmpty;i++){
-             await driver.drag(find.byType(ListView).first,const Offset(0,-360));await delay();
-           }
-           await tap(inside(TTSEngines,find.byIcon(Icons.refresh)));
-           await tap(inside(TTSEngines,find.byType(AppDropdown<String>)));
-           await tap(find.text('SherpaTTS (Ciyue)').last);
-           await until(()=>settings.ttsEngine=='org.woheller69.ttsengine.ciyue','engine',45);
-           await delay(2500);
-           await tap(inside(TTSEngines,find.byIcon(Icons.refresh)));
-           for(final step in ['first','cancel','interrupt','replace','repeat']){
-             final name=step=='first'?'Download Persian voice (Gyro)':'Download English voice (Ryan)';
-             print('VOICE_REQUEST $name');
-             await tap(find.text(name));
-             if(['cancel','interrupt','replace'].contains(step)){
-               await until(()=>find.text('Replace voice').evaluate().isNotEmpty,'dialog $step',35);
-               await delay(800);
-               await tap(find.text(step=='cancel'?'Cancel':'Replace voice'));
-               print('DIALOG_ACTION $step');
-             }
-             await delay(2200);
-             await until(()=>WidgetsBinding.instance.lifecycleState==AppLifecycleState.resumed,'return $name',190);
-             await delay(1800);
-             if(step=='cancel'||step=='interrupt')continue;
-             final code=name.contains('Gyro')?'fa':'en';
-             await until(()=>ttsLanguages.any((v)=>v.toString().startsWith(code)),'refresh $code');
-             print('LANGUAGE_REFRESH $code $ttsLanguages');
-             print('VOICE_RETURN $name');
-           }
-           await delay(2500);
-          }
-          Future<void> runUi()async{
-           await delay(14500);
-           nav=(find.byType(Navigator).evaluate().first as StatefulElement).state as NavigatorState;
-           for(final act in [audio]){
-             try{await act();}catch(e,st){
-               print('UI_FAIL $e $st');
-               print('UI_TEXT ${find.byType(Text).evaluate().map((e)=>(e.widget as Text).data).take(25).join("|")}');await delay(2400);
-             }
-           }
-           print('UI_DONE');
-          }
-          END_FILE
-          sed -i '1i import "ui_probe.dart" as probe;' lib/main.dart
-          sed -i '/^void main(List<String> args) async {/a\  probe.runUi();' lib/main.dart
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: 3.50.3
-          cache: true
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -115,18 +21,30 @@ jobs:
           git clone --no-checkout https://github.com/woheller69/ttsEngine.git /tmp/external-tts
           cd /tmp/external-tts
           git checkout --detach ce6a45cfea557ce3fc9080f92be3d7bdc795bb61
-          python3 "$GITHUB_WORKSPACE/harness/companion/apply.py"
-          python3 "$GITHUB_WORKSPACE/harness/companion/fixture.py"
+          python3 "$GITHUB_WORKSPACE/companion/apply.py"
+          cat > select.py <<'END_FILE'
+          from pathlib import Path
+          p=next(Path('app/src/main').rglob('ManageLanguagesActivity.kt'))
+          s=p.read_text()
+          # Test-only database fixtures. Do not distribute this APK.
+          s=s.replace("        val installedLanguages = db.allInstalledLanguages", '''        if (db.allInstalledLanguages.isEmpty()) {
+                      db.addLanguage("other-fa", Locale("fa").isO3Language, "IRN", 0, 1f, 1f, "vits-piper")
+                      db.addLanguage("en_US-ryan-medium", Locale("en").isO3Language, "USA", 0, 1f, 1f, "vits-piper")
+                  }
+                  if (intent.hasExtra("ciyue.previous")) {
+                      val old = db.allInstalledLanguages.single { it.lang == Locale("fa").isO3Language }
+                      db.writableDatabase.execSQL("UPDATE Languages SET ModelName = ModelName || 'x' WHERE ID = ?", arrayOf<Any>(old.id))
+                  }
+                  val installedLanguages = db.allInstalledLanguages''')
+          p.write_text(s)
+          END_FILE
+          python3 select.py
+          rm select.py
+          sed -i 's/applicationId = "org.woheller69.ttsengine"/applicationId = "org.woheller69.ttsengine.ciyue"/' app/build.gradle.kts
+          sed -i 's/>SherpaTTS</>SherpaTTS (Ciyue)</g' app/src/main/res/values/strings.xml
           bash gradlew --no-daemon :app:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/sherpa.apk"
           unzip -l "$GITHUB_WORKSPACE/sherpa.apk" | grep 'lib/x86_64/' | head
-      - run: |
-          flutter pub get
-          sudo apt-get update && sudo apt-get install -y libgtk-3-dev libx11-dev libxi-dev pkg-config
-          dart format --output=show test/companion_install_test.dart
-          flutter test test/sherpa_speech_test.dart test/companion_install_test.dart
-      - run: |
-          flutter build apk --debug --flavor common --target-platform android-x64
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -169,41 +87,65 @@ jobs:
             adb shell wm size 1440x3000
             adb shell wm density 300
             timeout 90 adb install sherpa.apk
-            timeout 90 adb install build/app/outputs/flutter-apk/app-common-debug.apk
-            adb shell pm clear org.woheller69.ttsengine.ciyue
-            adb shell pm clear org.eu.mumulhl.ciyue
-            mkdir -p /tmp/engUS
-            for voice in en_US-lessac-medium en_US-amy-medium en_US-joe-medium; do
-              for owner in csukuangfj csukuangfj2; do
-                url="https://huggingface.co/$owner/vits-piper-$voice/resolve/main"
-                if curl -fsSL --max-time 95 "$url/$voice.onnx" -o /tmp/engUS/model.onnx && curl -fsSL --max-time 30 "$url/tokens.txt" -o /tmp/engUS/tokens.txt; then
-                  echo "$voice" > /tmp/engUS/name
-                  break 2
-                fi
+            set -eu
+            export PATH="$ANDROID_HOME/platform-tools:$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1):$PATH"
+            jar=$(ls "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -1)
+            cat > Probe.java <<'JAVA'
+            package voice.test;
+            import android.app.Activity;
+            import android.content.Intent;
+            import android.os.Bundle;
+            import android.util.Log;
+            public class Probe extends Activity {
+              public void onCreate(Bundle b) {
+                super.onCreate(b);
+                request(1,"fa_IR-gyro-medium");
+              }
+              String previous;
+              void request(int n,String model) {
+                Intent next = new Intent().setClassName("org.woheller69.ttsengine.ciyue",
+                  "com.k2fsa.sherpa.onnx.tts.engine.ManageLanguagesActivity").putExtra("ciyue.model",model);
+                if(n==2) next.putExtra("ciyue.previous",previous);
+                startActivityForResult(next,n);
+              }
+              protected void onActivityResult(int n,int result,Intent i) {
+                if(result!=(n==1||n==3?RESULT_FIRST_USER:n==2?RESULT_FIRST_USER+1:RESULT_OK)) {
+                  Log.e("VoiceCheck","FAIL "+n+" "+result); finish(); return;
+                }
+                if(n==1){
+                  previous=i.getStringExtra("ciyue.previous");
+                  if(previous==null)throw new AssertionError();
+                  request(2,"fa_IR-gyro-medium");
+                }else if(n==2)request(3,"fa_IR-gyro-medium");
+                else if(n==3){
+                  if(!(previous+"x").equals(i.getStringExtra("ciyue.previous")))throw new AssertionError();
+                  request(4,"en_US-ryan-medium");
+                }
+                else {Log.i("VoiceCheck","PASS "+getPackageName()); finish();}
+              }
+            }
+            JAVA
+            javac -source 8 -target 8 -classpath "$jar" -d . Probe.java
+            d8 --lib "$jar" --min-api 24 voice/test/Probe.class
+            keytool -genkeypair -keystore test.jks -storepass android -keypass android -alias probe -dname CN=Test -keyalg RSA -validity 2
+            for suffix in "" .dev .full .full.dev; do
+              pkg=org.eu.mumulhl.ciyue$suffix
+              cat > AndroidManifest.xml <<XML
+            <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="$pkg">
+              <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="33"/>
+              <application><activity android:name="voice.test.Probe" android:exported="true"/></application>
+            </manifest>
+            XML
+              aapt package -f -M AndroidManifest.xml -I "$jar" -F probe.apk
+              zip -q probe.apk classes.dex
+              apksigner sign --ks test.jks --ks-pass pass:android --key-pass pass:android probe.apk
+              adb install probe.apk
+              adb logcat -c
+              adb shell am start -W -n "$pkg/voice.test.Probe"
+              for i in $(seq 1 20); do
+                if adb logcat -d -s VoiceCheck | grep -F "PASS $pkg"; then break; fi
+                sleep 1
               done
+              adb logcat -d -s VoiceCheck AndroidRuntime
+              adb logcat -d -s VoiceCheck | grep -F "PASS $pkg"
             done
-            test -s /tmp/engUS/name
-            dir=/sdcard/Android/data/org.woheller69.ttsengine.ciyue/files
-            adb shell mkdir -p "$dir"
-            adb push /tmp/engUS "$dir/"
-            adb shell touch "$dir/fail-once"
-            adb logcat -G 16M
-            adb logcat -c
-            adb shell am start -n org.eu.mumulhl.ciyue/org.eu.mumulhl.ciyue.MainActivity
-            for i in $(seq 1 350); do
-              logs=$(adb logcat -d -s flutter VoiceUI AndroidRuntime)
-              if grep -q UI_FAIL <<< "$logs"; then echo "$logs" | tail -50; exit 1; fi
-              if grep -q UI_DONE <<< "$logs"; then
-                echo "$logs" | grep -E 'LANGUAGE_REFRESH|VOICE_RETURN|UI_ENGINE|UI_DONE|VoiceUI|DIALOG_ACTION'
-                grep -q 'Injected failure before commit' <<< "$logs"
-                grep -q 'Verified replacement and preserved Persian' <<< "$logs"
-                grep -q 'Replaced eng with en_US-ryan-medium' <<< "$logs"
-                test "$(grep -c 'Prior voice intact' <<< "$logs")" -ge 5
-                test "$(grep -c DIALOG_ACTION <<< "$logs")" = 3
-                test "$(grep -c LANGUAGE_REFRESH <<< "$logs")" = 3
-                exit 0
-              fi
-              sleep 2
-            done
-            echo "$logs" | tail -60
-            exit 1
