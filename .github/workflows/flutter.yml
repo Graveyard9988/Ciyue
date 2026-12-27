@@ -99,12 +99,22 @@ jobs:
             adb shell dumpsys bluetooth_manager > /tmp/bt$p
             head -20 /tmp/bt$p
           done
-          netsim devices || true
+          find "$ANDROID_HOME/emulator" -name 'netsim*'
+          "$ANDROID_HOME/emulator/netsim" devices || true
+          "$ANDROID_HOME/emulator/netsim-cli" devices || true
           trap 'for p in 5554 5556; do adb -s emulator-$p logcat -d | grep -E "LINK |PairProbe|FATAL EXCEPTION|BondStateMachine|E/flutter" | tail -35 || true; done' EXIT
           export ANDROID_SERIAL=emulator-5554
-          addr=$(grep -im1 'address:' /tmp/bt5554 | grep -Eio '([0-9a-f]{2}:){5}[0-9a-f]{2}')
-          adb shell run-as $pkg mkdir -p cache
-          adb shell run-as $pkg touch cache/host
+          addr=$(adb shell settings get secure bluetooth_address | tr -d '\r')
+          echo "Host $addr"
+          if [[ "$addr" != *:* ]]; then
+            adb root
+            adb wait-for-device
+            addr=$(adb shell 'cat /data/misc/apexdata/com.android.btservices/bt_config.conf /data/misc/bluedroid/bt_config.conf 2>/dev/null' | grep -im1 '^Address = ' | cut -d' ' -f3 | tr -d '\r')
+          fi
+          echo "Testing host $addr"
+          [[ "$addr" == *:* ]]
+          adb shell run-as $pkg mkdir -p code_cache
+          adb shell run-as $pkg touch code_cache/host
           adb shell am start -n $pkg/.MainActivity
           sleep 5
           adb -s emulator-5556 shell am start -n $pkg/.MainActivity --es bond "$addr"
@@ -223,7 +233,7 @@ jobs:
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=voice
           pactl set-default-source voice.monitor
-          export QEMU_AUDIO_DRV=pa
+          export QEMU_AUDIO_DRV=pa PULSE_SOURCE=voice.monitor
           "$ANDROID_HOME/emulator/emulator" @convo -no-window -no-snapshot -gpu swiftshader_indirect -no-boot-anim -memory 4096  > /tmp/emu.log 2>&1 &
           trap 'tail -30 /tmp/emu.log; timeout 8 adb logcat -d | grep -E "PROBE|FATAL|UnsatisfiedLink|AndroidRuntime|onnxruntime" | tail -60 || true' EXIT
           timeout 120 adb wait-for-device
@@ -235,17 +245,26 @@ jobs:
           adb shell pm grant $pkg android.permission.BLUETOOTH_CONNECT
           adb shell svc bluetooth enable
           adb shell dumpsys bluetooth_manager | head -20 || true
-          adb shell run-as $pkg mkdir -p cache
+          adb shell run-as $pkg mkdir -p code_cache
           for f in encoder.int8.onnx decoder.int8.onnx tokens.txt; do
-            adb shell -T "run-as $pkg sh -c 'cat > cache/$f'" < /tmp/sherpa-onnx-whisper-tiny/tiny-$f
+            adb shell -T "run-as $pkg sh -c 'cat > code_cache/$f'" < /tmp/sherpa-onnx-whisper-tiny/tiny-$f
           done
-          adb shell -T "run-as $pkg sh -c 'cat > cache/speech.raw'" < /tmp/speech.raw
-          adb shell run-as $pkg ls -l cache
+          adb shell -T "run-as $pkg sh -c 'cat > code_cache/speech.raw'" < /tmp/speech.raw
+          adb shell run-as $pkg ls -l code_cache
           adb emu avd hostmicon || true
           pactl list short sources
           paplay --device=voice /tmp/loop.wav &
+          sleep 2
+          pactl list short source-outputs
+          pactl list short sink-inputs
+          for id in $(pactl list short source-outputs | cut -f1); do pactl move-source-output "$id" voice.monitor || true; done
+          find "$ANDROID_HOME/emulator" -name '*.proto' | head -30
+          grep -iE 'audio|pulse|microphone' /tmp/emu.log || true
+          adb shell cmd sensor_privacy disable 0 microphone || true
           adb shell am start -n $pkg/.MainActivity
-          for i in {1..100}; do adb logcat -d -s flutter > /tmp/result; if grep -q 'PROBE done' /tmp/result; then break; fi; sleep 3; done
+          for i in {1..60}; do adb logcat -d -s flutter > /tmp/result; if grep -q 'PROBE done' /tmp/result; then break; fi; sleep 3; done
+          pactl list short source-outputs
+          adb logcat -d | grep -Ei 'AudioRecord|audio_hw|microphone' | tail -15 || true
           grep 'PROBE bluetooth PASS' /tmp/result
           grep 'PROBE whisper PASS' /tmp/result
           grep 'PROBE mic PASS' /tmp/result
