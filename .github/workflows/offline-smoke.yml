@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 71382af13780ea50b2469e59877b4760a865c9b3
+          ref: 36ac194e38b9680a7886c4b3c5b096a57d6a3c4c
           fetch-depth: 0
           submodules: recursive
       - name: Exercise audio settings in the PR checkout
