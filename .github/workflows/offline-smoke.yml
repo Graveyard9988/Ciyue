@@ -1,0 +1,165 @@
+name: Voice caller contract
+on:
+  push:
+    branches: [ci/voice-994-callers]
+permissions:
+  contents: read
+jobs:
+  emulator:
+    timeout-minutes: 50
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Build separate SherpaTTS debug APK for x86_64
+        run: |
+          git clone --no-checkout https://github.com/woheller69/ttsEngine.git /tmp/external-tts
+          cd /tmp/external-tts
+          git checkout --detach ce6a45cfea557ce3fc9080f92be3d7bdc795bb61
+          cat > select.py <<'END_FILE'
+          from pathlib import Path
+          p=next(Path('app/src/main').rglob('ManageLanguagesActivity.kt'))
+          s=p.read_text()
+          i=s.index('        binding!!.coquiModelList.adapter')
+          s=s[:i]+'''        val target = intent.getStringExtra("ciyue.model")
+                  if (target != null && (callingPackage ?: "") in setOf("org.eu.mumulhl.ciyue", "org.eu.mumulhl.ciyue.dev", "org.eu.mumulhl.ciyue.full", "org.eu.mumulhl.ciyue.full.dev") &&
+                      target in listOf("fa_IR-gyro-medium", "en_US-ryan-medium")) {
+                      val row = showPiperModels.indexOf(target)
+                      val list = binding!!.piperModelList
+                      if (row < 0) {
+                          val code = Locale(target.substringBefore("_")).isO3Language
+                          val current = installedLanguages.firstOrNull { it.lang == code }
+                          setResult(when {
+                              current == null -> RESULT_FIRST_USER + 1
+                              current.name == target && current.type == "vits-piper" -> RESULT_OK
+                              else -> RESULT_FIRST_USER
+                          })
+                          finish()
+                          return
+                      }
+                      list.post {
+                          if (!isFinishing && !isDestroyed) {
+                              list.performItemClick(list, row, row.toLong())
+                              fun completed() {
+                                  if (isFinishing || isDestroyed) return
+                                  if (db.allInstalledLanguages.any { it.name == target && it.type == "vits-piper" }) {
+                                      android.util.Log.i("VoiceUI", "installed $target")
+                                      setResult(RESULT_OK)
+                                      finish()
+                                  } else list.postDelayed({ completed() }, 600)
+                              }
+                              list.postDelayed({ completed() }, 1000)
+                          }
+                      }
+                  }
+          ''' + s[i:]
+          # Test-only database fixtures. Do not distribute this APK.
+          s=s.replace("        val installedLanguages = db.allInstalledLanguages", '''        if (db.allInstalledLanguages.isEmpty()) {
+                      db.addLanguage("other-fa", Locale("fa").isO3Language, "IRN", 0, 1f, 1f, "vits-piper")
+                      db.addLanguage("en_US-ryan-medium", Locale("en").isO3Language, "USA", 0, 1f, 1f, "vits-piper")
+                  }
+                  val installedLanguages = db.allInstalledLanguages''')
+          p.write_text(s)
+          END_FILE
+          python3 select.py
+          rm select.py
+          sed -i 's/applicationId = "org.woheller69.ttsengine"/applicationId = "org.woheller69.ttsengine.ciyue"/' app/build.gradle.kts
+          sed -i 's/>SherpaTTS</>SherpaTTS (Ciyue)</g' app/src/main/res/values/strings.xml
+          bash gradlew --no-daemon :app:assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/sherpa.apk"
+          unzip -l "$GITHUB_WORKSPACE/sherpa.apk" | grep 'lib/x86_64/' | head
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run Android 13 directly
+        run: |
+            export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+            set -e
+            df -h /
+            ls -l /dev/kvm
+            ls "$ANDROID_HOME/system-images" || true
+            timeout 240 sdkmanager "system-images;android-33;google_apis;x86_64"
+            export ANDROID_AVD_HOME="$HOME/.android/avd"
+            export ANDROID_USER_HOME="$HOME/.android"
+            export ANDROID_EMULATOR_HOME="$HOME/.android"
+            mkdir -p "$ANDROID_AVD_HOME"
+            echo no | timeout 60 avdmanager create avd -n ci -p "$ANDROID_AVD_HOME/ci.avd" -k "system-images;android-33;google_apis;x86_64" --force
+            ls -al "$ANDROID_AVD_HOME"
+            test -s "$ANDROID_AVD_HOME/ci.avd/config.ini"
+            printf 'avd.ini.encoding=UTF-8\npath=%s/ci.avd\ntarget=android-33\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/ci.ini"
+            emulator -list-avds | grep ci
+            sudo apt-get update -qq
+            sudo apt-get install -y pulseaudio pulseaudio-utils libasound2-plugins xvfb
+            export DISPLAY=:99
+            Xvfb :99 -screen 0 1600x3200x24 >/tmp/x11.log 2>&1 &
+            printf 'pcm.!default { type pulse }\nctl.!default { type pulse }\n' > ~/.asoundrc
+            timeout 20 adb start-server
+            nohup emulator -avd ci -no-audio -no-boot-anim -grpc-use-token -gpu swiftshader_indirect -no-snapshot -no-metrics -memory 3072 -cores 2 </dev/null > emulator.log 2>&1 &
+            trap 'tail -40 emulator.log; timeout 10 adb logcat -b crash -d || true; timeout 10 adb emu kill || true' EXIT
+            sleep 6
+            tail -35 emulator.log
+            timeout 150 adb wait-for-device
+            for i in $(seq 1 60); do
+              if timeout 6 adb shell getprop sys.boot_completed | grep -q 1; then break; fi
+              sleep 3
+            done
+            timeout 20 adb shell input keyevent 82
+            adb shell getprop ro.product.cpu.abilist
+            adb shell wm size 1440x3000
+            adb shell wm density 300
+            timeout 90 adb install sherpa.apk
+            set -eu
+            export PATH="$ANDROID_HOME/platform-tools:$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1):$PATH"
+            jar=$(ls "$ANDROID_HOME"/platforms/android-*/android.jar | sort -V | tail -1)
+            cat > Probe.java <<'JAVA'
+            package voice.test;
+            import android.app.Activity;
+            import android.content.Intent;
+            import android.os.Bundle;
+            import android.util.Log;
+            public class Probe extends Activity {
+              public void onCreate(Bundle b) {
+                super.onCreate(b);
+                request(1,"fa_IR-gyro-medium");
+              }
+              void request(int n,String model) {
+                startActivityForResult(new Intent().setClassName("org.woheller69.ttsengine.ciyue",
+                  "com.k2fsa.sherpa.onnx.tts.engine.ManageLanguagesActivity").putExtra("ciyue.model",model),n);
+              }
+              protected void onActivityResult(int n,int result,Intent i) {
+                if(result!=(n==1?RESULT_FIRST_USER:RESULT_OK)) {
+                  Log.e("VoiceCheck","FAIL "+n+" "+result); finish(); return;
+                }
+                if(n==1) request(2,"en_US-ryan-medium");
+                else {Log.i("VoiceCheck","PASS "+getPackageName()); finish();}
+              }
+            }
+            JAVA
+            javac -source 8 -target 8 -classpath "$jar" -d . Probe.java
+            d8 --lib "$jar" --min-api 24 voice/test/Probe.class
+            keytool -genkeypair -keystore test.jks -storepass android -keypass android -alias probe -dname CN=Test -keyalg RSA -validity 2
+            for suffix in "" .dev .full .full.dev; do
+              pkg=org.eu.mumulhl.ciyue$suffix
+              cat > AndroidManifest.xml <<XML
+            <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="$pkg">
+              <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="33"/>
+              <application><activity android:name="voice.test.Probe" android:exported="true"/></application>
+            </manifest>
+            XML
+              aapt package -f -M AndroidManifest.xml -I "$jar" -F probe.apk
+              zip -q probe.apk classes.dex
+              apksigner sign --ks test.jks --ks-pass pass:android --key-pass pass:android probe.apk
+              adb install probe.apk
+              adb logcat -c
+              adb shell am start -W -n "$pkg/voice.test.Probe"
+              for i in $(seq 1 20); do
+                if adb logcat -d -s VoiceCheck | grep -F "PASS $pkg"; then break; fi
+                sleep 1
+              done
+              adb logcat -d -s VoiceCheck AndroidRuntime
+              adb logcat -d -s VoiceCheck | grep -F "PASS $pkg"
+            done
