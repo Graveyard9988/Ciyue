@@ -157,7 +157,8 @@ jobs:
              if(!(settings.ttsLanguage??'').startsWith(tag))throw StateError('language');
              final passage=tag=='fa'?'صبح زود از خانه بیرون آمدم و به سمت کتابخانه رفتم. در راه صدای پرنده‌ها را شنیدم و کمی کنار رودخانه قدم زدم. وقتی به کتابخانه رسیدم، دوستم کنار پنجره نشسته بود و کتابی درباره سفر به شهرهای ایران می‌خواند. با هم چند صفحه از کتاب را خواندیم و درباره معنی واژه‌های تازه صحبت کردیم. این آخرین جمله است. پایان آزمایش فارسی.':'Early this morning I left the house and walked to the library. On the way I heard the birds singing and stopped for a moment beside the river. When I arrived my friend was sitting by the window reading a book about travelling through different cities. We read several pages together and discussed the meaning of unfamiliar words. This is the last sentence. End of the English test.';
              await input(find.byType(TTSSpeechControls),passage);
-             for(final mode in ['base','fast','high']){
+             for(final mode in ['base','fast','high',if(tag=='fa') 'short']){
+               if(mode=='short')await input(find.byType(TTSSpeechControls),'سلام، امروز هوا خوب است. این یک آزمایش صدای فارسی است.');
                final sliders=inside(TTSSpeechControls,find.byType(Slider));
                for(int n=0;n<2;n++){
                  final f=sliders.at(n);
@@ -171,7 +172,7 @@ jobs:
                print('UI_CONFIG $key ${settings.ttsSpeechRate} ${settings.ttsPitch} ${passage.length}');
                print('UI_BEGIN_$key');await delay(1800);
                await tap(inside(TTSSpeechControls,find.byIcon(Icons.play_arrow)));
-               await delay(42000);print('UI_END_$key');await delay(1800);
+               await delay(mode=="short"?12000:42000);print('UI_END_$key');await delay(1800);
              }
            }
           }
@@ -214,7 +215,7 @@ jobs:
           seen=set();rec=None;passed=[]
           for i in range(1050):
            log=adb('logcat','-d','-s','flutter').decode(errors='ignore')
-           for label in ['UI_PACK 1','UI_PACK 2','UI_FA','UI_TRANSLATE_PASS','UI_ENTRY_PASS','UI_WEB ','UI_WEB_PASS','UI_ENGINE','UI_BEGIN_fa_base','UI_END_fa_base','UI_BEGIN_fa_fast','UI_END_fa_fast','UI_BEGIN_fa_high','UI_END_fa_high','UI_BEGIN_en_base','UI_END_en_base','UI_BEGIN_en_fast','UI_END_en_fast','UI_BEGIN_en_high','UI_END_en_high','UI_FAIL','UI_DONE']:
+           for label in ['UI_PACK 1','UI_PACK 2','UI_FA','UI_TRANSLATE_PASS','UI_ENTRY_PASS','UI_WEB ','UI_WEB_PASS','UI_ENGINE','UI_BEGIN_fa_base','UI_END_fa_base','UI_BEGIN_fa_fast','UI_END_fa_fast','UI_BEGIN_fa_high','UI_END_fa_high','UI_BEGIN_fa_short','UI_END_fa_short','UI_BEGIN_en_base','UI_END_en_base','UI_BEGIN_en_fast','UI_END_en_fast','UI_BEGIN_en_high','UI_END_en_high','UI_FAIL','UI_DONE']:
             if label in seen or label not in log:continue
             print(label,flush=True);seen.add(label)
             if 'BEGIN_' in label:
@@ -237,14 +238,14 @@ jobs:
              print('AUDIO',tag,len(a),max(frames,default=0),sum(x>50 for x in frames),flush=True)
              with wave.open('results/'+tag+'.wav','wb') as w:
               w.setparams((1,2,24000,0,'NONE','NONE'));w.writeframes(data)
-             if sum(x>50 for x in frames)>=90:passed.append(tag)
+             if sum(x>50 for x in frames)>=(25 if tag.endswith("short") else 90):passed.append(tag)
             snap(label.replace(' ','-'))
            if 'UI_DONE' in seen:break
            time.sleep(.6)
           print(log[-8000:])
           print(adb('logcat','-d','-s','VoicePCM','TextToSpeech','TTS','AudioTrack','TtsService').decode(errors='ignore')[-1800:])
           print(adb('logcat','-d','-s','VoicePCM').decode(errors='ignore'))
-          assert 'UI_DONE' in seen and 'UI_FAIL' not in seen and len(passed)==6
+          assert 'UI_DONE' in seen and 'UI_FAIL' not in seen and len(passed)==7
           END_FILE
           cat > capture.py <<'END_FILE'
           import grpc,os,glob,sys
@@ -338,6 +339,7 @@ jobs:
           mkdir -p results
           dart format lib/services/tts.dart test/sherpa_speech_test.dart
           cp lib/services/tts.dart results/formatted.txt
+          sudo apt-get update && sudo apt-get install -y libgtk-3-dev libx11-dev libxi-dev pkg-config
           flutter test test/sherpa_speech_test.dart
           flutter build apk --debug --flavor common --target-platform android-x64
       - name: Enable KVM
