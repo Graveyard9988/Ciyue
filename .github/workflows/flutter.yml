@@ -92,6 +92,8 @@ jobs:
             timeout 180 adb wait-for-device || { tail /tmp/emu$p; exit 1; }
             timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
             adb shell input keyevent 82
+            adb shell svc power stayon true
+            adb shell settings put system screen_off_timeout 1800000
             adb install -g build/app/outputs/flutter-apk/app-common-debug.apk
             adb shell pm grant $pkg android.permission.BLUETOOTH_CONNECT
             adb shell svc bluetooth enable
@@ -118,18 +120,26 @@ jobs:
           adb shell am start -n $pkg/.MainActivity
           sleep 5
           adb -s emulator-5556 shell am start -n $pkg/.MainActivity --es bond "$addr"
+          sleep 8
           for i in {1..16}; do
             for p in 5554 5556; do
               export ANDROID_SERIAL=emulator-$p
+              adb shell rm -f /sdcard/window.xml
               adb shell uiautomator dump /sdcard/window.xml >/dev/null || continue
+              adb shell test -s /sdcard/window.xml || continue
               adb exec-out cat /sdcard/window.xml | python3 -c '
           import xml.etree.ElementTree as ET,re,subprocess,sys
-          for n in ET.parse(sys.stdin).iter("node"):
-              if n.get("text","").lower()=="pair" and n.get("package") in ["com.android.settings","com.android.systemui"]:
+          try: nodes=list(ET.parse(sys.stdin).iter("node"))
+          except ET.ParseError: sys.exit()
+          print([n.get("text") for n in nodes if n.get("text") and not any(c.isdigit() for c in n.get("text"))][:15])
+          for n in nodes:
+              if n.get("text","").lower() in ("pair","pair device","pair & connect","pairing request") and n.get("package") in ["com.android.settings","com.android.systemui"]:
                   x,y,r,b=map(int,re.findall(r"\d+",n.get("bounds")))
                   subprocess.run(["adb","shell","input","tap",str((x+r)//2),str((y+b)//2)])
           '
               adb logcat -d -s flutter > /tmp/msg$p
+              if [ "$i" = 2 ] && ! grep -q "LINK bonded" /tmp/msg$p; then adb shell cmd statusbar expand-notifications; fi
+              if [ "$i" = 5 ]; then adb shell cmd statusbar collapse; fi
             done
             if grep -q 'LINK PASS' /tmp/msg5554 && grep -q 'LINK PASS' /tmp/msg5556; then exit 0; fi
           done
@@ -233,8 +243,8 @@ jobs:
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=voice
           pactl set-default-source voice.monitor
-          export QEMU_AUDIO_DRV=pa PULSE_SOURCE=voice.monitor
-          "$ANDROID_HOME/emulator/emulator" @convo -no-window -no-snapshot -gpu swiftshader_indirect -no-boot-anim -memory 4096  > /tmp/emu.log 2>&1 &
+          export PULSE_SOURCE=voice.monitor
+          "$ANDROID_HOME/emulator/emulator" @convo -grpc-use-token -no-window -no-snapshot -gpu swiftshader_indirect -no-boot-anim -memory 4096  > /tmp/emu.log 2>&1 &
           trap 'tail -30 /tmp/emu.log; timeout 8 adb logcat -d | grep -E "PROBE|FATAL|UnsatisfiedLink|AndroidRuntime|onnxruntime" | tail -60 || true' EXIT
           timeout 120 adb wait-for-device
           timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
@@ -251,9 +261,9 @@ jobs:
           done
           adb shell -T "run-as $pkg sh -c 'cat > code_cache/speech.raw'" < /tmp/speech.raw
           adb shell run-as $pkg ls -l code_cache
-          adb emu avd hostmicon || true
+          adb emu avd hostmicoff || true
           pactl list short sources
-          paplay --device=voice /tmp/loop.wav &
+
           sleep 2
           pactl list short source-outputs
           pactl list short sink-inputs
@@ -261,6 +271,35 @@ jobs:
           find "$ANDROID_HOME/emulator" -name '*.proto' | head -30
           grep -iE 'audio|pulse|microphone' /tmp/emu.log || true
           adb shell cmd sensor_privacy disable 0 microphone || true
+          python3 -m venv /tmp/mic
+          /tmp/mic/bin/pip install -q grpcio-tools
+          cat >/tmp/mic.proto <<'PROTO'
+          syntax = "proto3";
+          package android.emulation.control;
+          message Format { uint64 rate=1; int32 channels=2; int32 format=3; int32 mode=4; }
+          message Packet { Format format=1; bytes audio=3; }
+          PROTO
+          /tmp/mic/bin/python -m grpc_tools.protoc -I/tmp --python_out=/tmp /tmp/mic.proto
+          cat >/tmp/inject.py <<'PY'
+          import grpc, time, os, pathlib, mic_pb2 as pb
+          roots=[pathlib.Path(os.getenv('XDG_RUNTIME_DIR','/tmp')),pathlib.Path('/tmp/android-'+os.environ['USER']),pathlib.Path.home()/'.android',pathlib.Path('/run/user/'+str(os.getuid()))]
+          files=[f for r in roots for f in r.glob('**/avd/running/pid_*.ini')]
+          print('running emulators',len(files))
+          cfg=dict(l.strip().split('=',1) for l in files[0].read_text().splitlines() if '=' in l)
+          token=cfg['grpc.token']
+          audio=open('/tmp/speech.raw','rb').read()
+          fmt=pb.Format(rate=16000,format=1,mode=1)
+          def feed():
+              for _ in range(4):
+                  for i in range(0,len(audio),640):
+                      yield pb.Packet(format=fmt,audio=audio[i:i+640]).SerializeToString()
+                      time.sleep(.0198)
+          channel=grpc.insecure_channel('127.0.0.1:'+cfg['grpc.port'])
+          send=channel.stream_unary('/android.emulation.control.EmulatorController/injectAudio')
+          send(feed(),timeout=36,metadata=(('authorization','Bearer '+token),))
+          PY
+          /tmp/mic/bin/python -u /tmp/inject.py &
+          sleep 1
           adb shell am start -n $pkg/.MainActivity
           for i in {1..60}; do adb logcat -d -s flutter > /tmp/result; if grep -q 'PROBE done' /tmp/result; then break; fi; sleep 3; done
           pactl list short source-outputs
