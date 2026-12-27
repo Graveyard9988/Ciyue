@@ -462,7 +462,7 @@
   "@audioSettings": {},
   "installSherpaTts": "Install SherpaTTS",
   "manageSherpaTts": "Manage SherpaTTS voices",
-  "sherpaTtsHelp": "Install SherpaTTS separately, then download a voice in that app. Select SherpaTTS above to read text offline. Text is passed to the selected Android speech engine. To use Ciyue’s speed and pitch controls, open SherpaTTS and turn on “Apply system settings (speed / pitch)”. Otherwise SherpaTTS uses its own settings.",
+  "sherpaTtsHelp": "Install SherpaTTS separately. In its Piper list, download and select the recommended voices.\nPersian — Gyro (fa_IR-gyro-medium)\nUS English — Ryan (en_US-ryan-medium)\n\nSelect SherpaTTS above to read text offline. Text is passed to the selected Android speech engine. To use Ciyue’s speed and pitch controls, open SherpaTTS and turn on “Apply system settings (speed / pitch)”. Otherwise SherpaTTS uses its own settings.",
   "ttsEngineError": "Unable to open or select the speech engine.",
   "ttsEngines": "TTS Engines",
   "@ttsEngines": {},
