@@ -1,4 +1,4 @@
-name: Ciyue long speech
+name: Ciyue voice companion
 on:
   push:
     branches: [ci/offline-android-smoke]
@@ -6,14 +6,6 @@ permissions:
   contents: read
 jobs:
   emulator:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - fa: gyro
-            en: lessac
-          - fa: amir
-            en: ryan
     timeout-minutes: 50
     runs-on: ubuntu-latest
     steps:
@@ -31,7 +23,7 @@ jobs:
             git fetch https://github.com/mumu-lhl/Ciyue.git pull/$pr/head
             git merge --no-edit FETCH_HEAD
           done
-          echo ZGlmZiAtLWdpdCBhL2xpYi9zZXJ2aWNlcy90dHMuZGFydCBiL2xpYi9zZXJ2aWNlcy90dHMuZGFydAppbmRleCA3MWY1NmFlLi5iYjQwYjNlIDEwMDY0NAotLS0gYS9saWIvc2VydmljZXMvdHRzLmRhcnQKKysrIGIvbGliL3NlcnZpY2VzL3R0cy5kYXJ0CkBAIC0zOSw3ICszOSwxMyBAQCBkb3VibGUgZ2V0IHBsYXliYWNrU3BlZWNoUmF0ZSA9PiBwbGF5YmFja1NwZWVjaFJhdGVGb3IoCiAKIFN0cmluZyBwZXJzaWFuU3BlZWNoVGV4dChTdHJpbmcgdGV4dCkgewogICBmaW5hbCBub3JtYWxpemVkID0gdGV4dC5yZXBsYWNlQWxsKCLZiiIsICLbjCIpLnJlcGxhY2VBbGwoItmDIiwgItqpIik7Ci0gIHJldHVybiBub3JtYWxpemVkLnJlcGxhY2VBbGxNYXBwZWQoCisgIC8vIFBpcGVyIG1heSBkcm9wIHRoZSBmaW5hbCAvay8gaW4gY29ubmVjdGVkIHNwZWVjaC4gUmVpbmZvcmNlIGl0IG9ubHkKKyAgLy8gYmVmb3JlIGFub3RoZXIgd29yZCwgd2l0aG91dCBpbnNlcnRpbmcgcHVuY3R1YXRpb24gaW50byB0aGUgdXR0ZXJhbmNlLgorICBmaW5hbCBzZXBhcmF0ZWQgPSBub3JtYWxpemVkLnJlcGxhY2VBbGxNYXBwZWQoCisgICAgUmVnRXhwKHIiKF58W1xzXHB7UH1dKduM2qkoPz1ccytccHtMfSkiLCB1bmljb2RlOiB0cnVlKSwKKyAgICAobSkgPT4gIiR7bVsxXX3bjNmQ2qnZktqpIiwKKyAgKTsKKyAgcmV0dXJuIHNlcGFyYXRlZC5yZXBsYWNlQWxsTWFwcGVkKAogICAgIFJlZ0V4cChyIihefFtcc1xwe1B9XSko24zaqXzYp9iz2KopKD89JHxbXHNccHtQfV0pIiwgdW5pY29kZTogdHJ1ZSksCiAgICAgKG0pID0+ICIke21bMV19JHttWzJdID09ICLbjNqpIiA/ICLbjNmQ2qnZkiIgOiAi2KfZjtiz2KoifSIsCiAgICk7CmRpZmYgLS1naXQgYS90ZXN0L3NoZXJwYV9zcGVlY2hfdGVzdC5kYXJ0IGIvdGVzdC9zaGVycGFfc3BlZWNoX3Rlc3QuZGFydAppbmRleCA5Y2Y3OWI1Li44YWY3MTcxIDEwMDY0NAotLS0gYS90ZXN0L3NoZXJwYV9zcGVlY2hfdGVzdC5kYXJ0CisrKyBiL3Rlc3Qvc2hlcnBhX3NwZWVjaF90ZXN0LmRhcnQKQEAgLTE0LDcgKzE0LDggQEAgdm9pZCBtYWluKCkgewogICB0ZXN0KCJQZXJzaWFuIHNwZWVjaCBwcmVzZXJ2ZXMgY29tcG91bmRzIGFuZCBleGlzdGluZyB2b3dlbCBtYXJrcyIsICgpIHsKICAgICBjb25zdCB0ZXh0ID0gItmK2YMg2qnYqtin2Kgg2KfYs9iqLiDbjNqp2LTZhtio2YfYjCDYp9iz2KrYp9iv2Iwg24zZkNqp2Iwga2V5Ym9hcmQiOwogICAgIGZpbmFsIHNwb2tlbiA9IHBlcnNpYW5TcGVlY2hUZXh0KHRleHQpOwotICAgIGV4cGVjdChzcG9rZW4sICLbjNmQ2qnZkiDaqdiq2KfYqCDYp9mO2LPYqi4g24zaqdi02YbYqNmH2Iwg2KfYs9iq2KfYr9iMINuM2ZDaqdiMIGtleWJvYXJkIik7CisgICAgZXhwZWN0KHNwb2tlbiwgItuM2ZDaqdmS2qkg2qnYqtin2Kgg2KfZjtiz2KouINuM2qnYtNmG2KjZh9iMINin2LPYqtin2K/YjCDbjNmQ2qnYjCBrZXlib2FyZCIpOworICAgIGV4cGVjdChwZXJzaWFuU3BlZWNoVGV4dCgi2KfbjNmGINuM2qkg2KLYstmF2KfbjNi0IiksICLYp9uM2YYg24zZkNqp2ZLaqSDYotiy2YXYp9uM2LQiKTsKICAgICBleHBlY3QocGVyc2lhblNwZWVjaFRleHQoc3Bva2VuKSwgc3Bva2VuKTsKICAgfSk7CiAKQEAgLTU3LDcgKzU4LDcgQEAgdm9pZCBtYWluKCkgewogCiAgIHRlc3QoIlBlcnNpYW4gbm9ybWFsaXphdGlvbiBhcHBsaWVzIG9ubHkgdG8gU2hlcnBhVFRTIG9uIEFuZHJvaWQiLCAoKSB7CiAgICAgY29uc3QgdGV4dCA9ICLZitmDINqp2KrYp9ioINin2LPYqiI7Ci0gICAgY29uc3Qgc3Bva2VuID0gItuM2ZDaqdmSINqp2KrYp9ioINin2Y7Ys9iqIjsKKyAgICBjb25zdCBzcG9rZW4gPSAi24zZkNqp2ZLaqSDaqdiq2KfYqCDYp9mO2LPYqiI7CiAgICAgZm9yIChmaW5hbCBsYW5ndWFnZSBpbiBbImZhIiwgImZhLUlSIiwgImZhX0lSIiwgImZhcyIsICJGQSJdKSB7CiAgICAgICBleHBlY3QoCiAgICAgICAgIHBsYXliYWNrVGV4dEZvcigK | base64 -d | git apply -
+          echo ZGlmZiAtLWdpdCBhL2FuZHJvaWQvYXBwL3NyYy9tYWluL2tvdGxpbi9vcmcvZXUvbXVtdWxobC9jaXl1ZS9NYWluQWN0aXZpdHkua3QgYi9hbmRyb2lkL2FwcC9zcmMvbWFpbi9rb3RsaW4vb3JnL2V1L211bXVsaGwvY2l5dWUvTWFpbkFjdGl2aXR5Lmt0CmluZGV4IGFlMzJjMGMuLjc0ZWUxZTYgMTAwNjQ0Ci0tLSBhL2FuZHJvaWQvYXBwL3NyYy9tYWluL2tvdGxpbi9vcmcvZXUvbXVtdWxobC9jaXl1ZS9NYWluQWN0aXZpdHkua3QKKysrIGIvYW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL29yZy9ldS9tdW11bGhsL2NpeXVlL01haW5BY3Rpdml0eS5rdApAQCAtMjU4LDYgKzI1OCwyNiBAQCBjbGFzcyBNYWluQWN0aXZpdHkgOiBGbHV0dGVyQWN0aXZpdHkoKSB7CiAgICAgICAgIHN1cGVyLmNvbmZpZ3VyZUZsdXR0ZXJFbmdpbmUoZmx1dHRlckVuZ2luZSkKICAgICAgICAgZW5zdXJlQ29uZmlndXJhdG9yKCkKICAgICAgICAgY29uZmlndXJhdG9yLmNvbmZpZ3VyZShmbHV0dGVyRW5naW5lKQorICAgICAgICBNZXRob2RDaGFubmVsKGZsdXR0ZXJFbmdpbmUuZGFydEV4ZWN1dG9yLmJpbmFyeU1lc3NlbmdlciwgImNpeXVlL3ZvaWNlSW5zdGFsbCIpCisgICAgICAgICAgICAuc2V0TWV0aG9kQ2FsbEhhbmRsZXIgeyBjYWxsLCByZXN1bHQgLT4KKyAgICAgICAgICAgICAgICBpZiAoY2FsbC5tZXRob2QgIT0gImluc3RhbGwiKSB7CisgICAgICAgICAgICAgICAgICAgIHJlc3VsdC5ub3RJbXBsZW1lbnRlZCgpCisgICAgICAgICAgICAgICAgICAgIHJldHVybkBzZXRNZXRob2RDYWxsSGFuZGxlcgorICAgICAgICAgICAgICAgIH0KKyAgICAgICAgICAgICAgICB2YWwgbW9kZWwgPSBjYWxsLmFyZ3VtZW50cyBhcz8gU3RyaW5nCisgICAgICAgICAgICAgICAgaWYgKG1vZGVsICFpbiBzZXRPZigiZmFfSVItZ3lyby1tZWRpdW0iLCAiZW5fVVMtcnlhbi1tZWRpdW0iKSkgeworICAgICAgICAgICAgICAgICAgICByZXN1bHQuc3VjY2VzcyhmYWxzZSkKKyAgICAgICAgICAgICAgICAgICAgcmV0dXJuQHNldE1ldGhvZENhbGxIYW5kbGVyCisgICAgICAgICAgICAgICAgfQorICAgICAgICAgICAgICAgIHZhbCByZXF1ZXN0ID0gSW50ZW50KCkuc2V0Q2xhc3NOYW1lKAorICAgICAgICAgICAgICAgICAgICAib3JnLndvaGVsbGVyNjkudHRzZW5naW5lLmNpeXVlIiwKKyAgICAgICAgICAgICAgICAgICAgImNvbS5rMmZzYS5zaGVycGEub25ueC50dHMuZW5naW5lLk1hbmFnZUxhbmd1YWdlc0FjdGl2aXR5IgorICAgICAgICAgICAgICAgICkucHV0RXh0cmEoImNpeXVlLm1vZGVsIiwgbW9kZWwpCisgICAgICAgICAgICAgICAgcmVzdWx0LnN1Y2Nlc3MocnVuQ2F0Y2hpbmcgeworICAgICAgICAgICAgICAgICAgICAvLyBUaGUgZW5naW5lIHZlcmlmaWVzIGNhbGxpbmdQYWNrYWdlIGJlZm9yZSBzdGFydGluZyBhIGRvd25sb2FkLgorICAgICAgICAgICAgICAgICAgICBzdGFydEFjdGl2aXR5Rm9yUmVzdWx0KHJlcXVlc3QsIDczMDEpCisgICAgICAgICAgICAgICAgfS5pc1N1Y2Nlc3MpCisgICAgICAgICAgICB9CiAgICAgfQogCiAgICAgb3ZlcnJpZGUgZnVuIG9uQ3JlYXRlKHNhdmVkSW5zdGFuY2VTdGF0ZTogQnVuZGxlPykgewpkaWZmIC0tZ2l0IGEvbGliL3NlcnZpY2VzL2FuZHJvaWRfc3BlZWNoLmRhcnQgYi9saWIvc2VydmljZXMvYW5kcm9pZF9zcGVlY2guZGFydAppbmRleCAxNmFlMTgxLi4wNGM2NWJmIDEwMDY0NAotLS0gYS9saWIvc2VydmljZXMvYW5kcm9pZF9zcGVlY2guZGFydAorKysgYi9saWIvc2VydmljZXMvYW5kcm9pZF9zcGVlY2guZGFydApAQCAtMSw1ICsxLDcgQEAKIGNvbnN0IHNoZXJwYVBhY2thZ2UgPSAib3JnLndvaGVsbGVyNjkudHRzZW5naW5lIjsKIAorY29uc3QgY29tcGFuaW9uUGFja2FnZSA9ICJvcmcud29oZWxsZXI2OS50dHNlbmdpbmUuY2l5dWUiOworCiBMaXN0PFN0cmluZz4gZW5naW5lTmFtZXMoSXRlcmFibGU8ZHluYW1pYz4gZW5naW5lcykgPT4gZW5naW5lcwogICAgIC53aGVyZVR5cGU8U3RyaW5nPigpCiAgICAgLndoZXJlKChpZCkgPT4gaWQudHJpbSgpLmlzTm90RW1wdHkpCkBAIC0xMCw2ICsxMiw3IEBAIFN0cmluZz8gc2VsZWN0ZWRFbmdpbmUoTGlzdDxTdHJpbmc+IGluc3RhbGxlZCwgU3RyaW5nPyBzYXZlZCkgPT4KICAgICBpbnN0YWxsZWQuY29udGFpbnMoc2F2ZWQpID8gc2F2ZWQgOiBudWxsOwogCiBTdHJpbmcgZW5naW5lTGFiZWwoU3RyaW5nIG5hbWUpIHsKKyAgaWYgKG5hbWUgPT0gY29tcGFuaW9uUGFja2FnZSkgcmV0dXJuICJTaGVycGFUVFMgKENpeXVlKSI7CiAgIGlmIChuYW1lID09IHNoZXJwYVBhY2thZ2UpIHJldHVybiAiU2hlcnBhVFRTIjsKICAgcmV0dXJuIG5hbWUKICAgICAgIC5yZXBsYWNlRmlyc3QoUmVnRXhwKHIiXmNvbVwuIiksICIiKQpkaWZmIC0tZ2l0IGEvbGliL3NlcnZpY2VzL3R0cy5kYXJ0IGIvbGliL3NlcnZpY2VzL3R0cy5kYXJ0CmluZGV4IGJiNDBiM2UuLjdlNTFkOWIgMTAwNjQ0Ci0tLSBhL2xpYi9zZXJ2aWNlcy90dHMuZGFydAorKysgYi9saWIvc2VydmljZXMvdHRzLmRhcnQKQEAgLTEzLDcgKzEzLDcgQEAgaW1wb3J0ICJwYWNrYWdlOmZsdXR0ZXIvZm91bmRhdGlvbi5kYXJ0IiBzaG93IHZpc2libGVGb3JUZXN0aW5nOwogaW1wb3J0ICJwYWNrYWdlOmZsdXR0ZXJfdHRzL2ZsdXR0ZXJfdHRzLmRhcnQiOwogCiBib29sIHVzZVNoZXJwYVBsYXliYWNrKGJvb2wgaXNBbmRyb2lkLCBTdHJpbmc/IGVuZ2luZSkgPT4KLSAgICBpc0FuZHJvaWQgJiYgZW5naW5lID09IHNoZXJwYVBhY2thZ2U7CisgICAgaXNBbmRyb2lkICYmIChlbmdpbmUgPT0gc2hlcnBhUGFja2FnZSB8fCBlbmdpbmUgPT0gY29tcGFuaW9uUGFja2FnZSk7CiAKIC8vLyBTaGVycGEgcmVzYW1wbGVzIHBpdGNoIGFmdGVyIHN5bnRoZXNpcy4gSXRzIGdlbmVyYXRpb24gc3BlZWQgaXMgbm9ubGluZWFyLAogLy8vIHNvIHRoZSBidWlsdC1pbiBjb21wZW5zYXRpb24gbGVhdmVzIGEgcmVzaWR1YWwgdGVtcG8gY2hhbmdlIG9uIFBpcGVyLgpkaWZmIC0tZ2l0IGEvbGliL3VpL3BhZ2VzL3NldHRpbmdzL2F1ZGlvLmRhcnQgYi9saWIvdWkvcGFnZXMvc2V0dGluZ3MvYXVkaW8uZGFydAppbmRleCBiOWYwNTBkLi5mY2MxZjRlIDEwMDY0NAotLS0gYS9saWIvdWkvcGFnZXMvc2V0dGluZ3MvYXVkaW8uZGFydAorKysgYi9saWIvdWkvcGFnZXMvc2V0dGluZ3MvYXVkaW8uZGFydApAQCAtNjY5LDYgKzY2OSwxNiBAQCBjbGFzcyBfRW5naW5lc1N0YXRlIGV4dGVuZHMgQ29uc3VtZXJTdGF0ZTxUVFNFbmdpbmVzPgogICAgIH0KICAgfQogCisgIEZ1dHVyZTx2b2lkPiBpbnN0YWxsVm9pY2UoU3RyaW5nIG1vZGVsKSBhc3luYyB7CisgICAgY29uc3QgY2hhbm5lbCA9IE1ldGhvZENoYW5uZWwoImNpeXVlL3ZvaWNlSW5zdGFsbCIpOworICAgIHRyeSB7CisgICAgICBmaW5hbCBvayA9IGF3YWl0IGNoYW5uZWwuaW52b2tlTWV0aG9kPGJvb2w+KCJpbnN0YWxsIiwgbW9kZWwpOworICAgICAgaWYgKG1vdW50ZWQpIHNldFN0YXRlKCgpID0+IGZhaWxlZCA9IG9rICE9IHRydWUpOworICAgIH0gY2F0Y2ggKF8pIHsKKyAgICAgIGlmIChtb3VudGVkKSBzZXRTdGF0ZSgoKSA9PiBmYWlsZWQgPSB0cnVlKTsKKyAgICB9CisgIH0KKwogICBGdXR1cmU8dm9pZD4gbWFuYWdlKGJvb2wgaW5zdGFsbGVkKSBhc3luYyB7CiAgICAgdHJ5IHsKICAgICAgIGNvbnN0IGNoYW5uZWwgPSBNZXRob2RDaGFubmVsKCJvcmcuZXUubXVtdWxobC5jaXl1ZSIpOwpAQCAtNzA4LDYgKzcxOCwyMCBAQCBjbGFzcyBfRW5naW5lc1N0YXRlIGV4dGVuZHMgQ29uc3VtZXJTdGF0ZTxUVFNFbmdpbmVzPgogICAgICAgICApLAogICAgICAgICBpZiAoYnVzeSkgY29uc3QgTGluZWFyUHJvZ3Jlc3NJbmRpY2F0b3IoKSwKICAgICAgICAgaWYgKGZhaWxlZCkgVGV4dChsLnR0c0VuZ2luZUVycm9yKSwKKyAgICAgICAgaWYgKGVuZ2luZXMuY29udGFpbnMoY29tcGFuaW9uUGFja2FnZSkpCisgICAgICAgICAgV3JhcCgKKyAgICAgICAgICAgIGNoaWxkcmVuOiBbCisgICAgICAgICAgICAgIGZvciAoZmluYWwgbW9kZWwgaW4gY29uc3QgWworICAgICAgICAgICAgICAgICJmYV9JUi1neXJvLW1lZGl1bSIsCisgICAgICAgICAgICAgICAgImVuX1VTLXJ5YW4tbWVkaXVtIiwKKyAgICAgICAgICAgICAgXSkKKyAgICAgICAgICAgICAgICBUZXh0QnV0dG9uLmljb24oCisgICAgICAgICAgICAgICAgICBpY29uOiBjb25zdCBJY29uKEljb25zLmRvd25sb2FkKSwKKyAgICAgICAgICAgICAgICAgIGxhYmVsOiBUZXh0KG1vZGVsKSwKKyAgICAgICAgICAgICAgICAgIG9uUHJlc3NlZDogYnVzeSA/IG51bGwgOiAoKSA9PiBpbnN0YWxsVm9pY2UobW9kZWwpLAorICAgICAgICAgICAgICAgICksCisgICAgICAgICAgICBdLAorICAgICAgICAgICksCiAgICAgICAgIFRleHQobC5zaGVycGFUdHNIZWxwKSwKICAgICAgICAgV3JhcCgKICAgICAgICAgICBjaGlsZHJlbjogWwo= | base64 -d | git apply -
           cat > lib/ui_probe.dart <<'END_FILE'
           import 'package:ciyue/ui/core/word_display/webview_widgets.dart';
           import 'package:ciyue/ui/core/word_display/entry_translation.dart';
@@ -148,9 +140,18 @@ jobs:
              await driver.drag(find.byType(ListView).first,const Offset(0,-360));await delay();
            }
            await tap(inside(TTSEngines,find.byIcon(Icons.refresh)));
+           for(final name in ['fa_IR-gyro-medium','en_US-ryan-medium']){
+             print('VOICE_REQUEST $name');
+             await tap(find.text(name));
+             await delay(2200);
+             await until(()=>WidgetsBinding.instance.lifecycleState==AppLifecycleState.resumed,'return $name',190);
+             await delay(1800);
+             print('VOICE_RETURN $name');
+           }
+           await tap(inside(TTSEngines,find.byIcon(Icons.refresh)));
            await tap(inside(TTSEngines,find.byType(AppDropdown<String>)));
-           await tap(find.text('SherpaTTS').last);
-           await until(()=>settings.ttsEngine=='org.woheller69.ttsengine','engine',45);
+           await tap(find.text('SherpaTTS (Ciyue)').last);
+           await until(()=>settings.ttsEngine=='org.woheller69.ttsengine.ciyue','engine',45);
            await delay(2500);
            print("UI_ENGINE ${settings.ttsEngine} ${ttsLanguages.take(18)}");
            for(final tag in ['en','fa']){
@@ -211,23 +212,11 @@ jobs:
           def snap(label):
            try:open('results/'+label+'.png','wb').write(adb('exec-out','screencap','-p'))
            except Exception as e:print(e)
-          for name in ['fa_IR-${{ matrix.fa }}-medium','en_US-${{ matrix.en }}-medium']:
-           adb('shell','am','force-stop','org.woheller69.ttsengine')
-           adb('shell','am','start','-n','org.woheller69.ttsengine/com.k2fsa.sherpa.onnx.tts.engine.ManageLanguagesActivity','--es','uitest',name)
-           time.sleep(2.4);snap(name)
-           for i in range(65):
-            log=adb('logcat','-d','-s','VoiceUI','RepoCheck','TTS Engine').decode(errors='ignore')
-            if 'installed '+name in log: break
-            if i==6:snap('loading-'+name)
-            if 'Model not found' in log.split('select '+name)[-1] and 'select '+name in log:break
-            time.sleep(2)
-           print(log[-1500:],flush=True);snap('finished-'+name)
-          adb('shell','am','force-stop','org.woheller69.ttsengine')
           adb('shell','input','keyevent','3')
           adb('shell','cmd','media_session','volume','--stream','3','--set','13')
           adb('shell','am','start','-n','org.eu.mumulhl.ciyue/org.eu.mumulhl.ciyue.MainActivity')
           seen=set();rec=None;passed=[]
-          for i in range(1050):
+          for i in range(1500):
            log=adb('logcat','-d','-s','flutter').decode(errors='ignore')
            for label in ['UI_ENGINE','UI_DONE','UI_FAIL']+['UI_'+k+'_'+t+'_'+m for t in ['en','fa'] for m in ['base','low','mid','high','short'] for k in ['BEGIN','END']]: 
             if label in seen or label not in log:continue
@@ -309,49 +298,55 @@ jobs:
           p=next(Path('app/src/main').rglob('ManageLanguagesActivity.kt'))
           s=p.read_text()
           i=s.index('        binding!!.coquiModelList.adapter')
-          s=s[:i]+'''        val target = intent.getStringExtra("uitest")
-                  if (target != null) {
-                          PreferenceHelper(this).setApplySystemSpeed(true)
+          s=s[:i]+'''        val target = intent.getStringExtra("ciyue.model")
+                  if (target != null && callingPackage == "org.eu.mumulhl.ciyue" &&
+                      target in listOf("fa_IR-gyro-medium", "en_US-ryan-medium")) {
+                      val row = showPiperModels.indexOf(target)
                       val list = binding!!.piperModelList
-                      list.postDelayed({
-                          val row = showPiperModels.indexOf(target)
-                          android.util.Log.i("VoiceUI","select $target row $row")
-                          if(row >= 0) {
-                              list.setSelection(row)
-                              list.postDelayed({
-                                  val cell = list.getChildAt(row-list.firstVisiblePosition)
-                                  if(cell != null) {
-                                      val now=android.os.SystemClock.uptimeMillis()
-                                      for(action in 0..1) {
-                                          val e=android.view.MotionEvent.obtain(now,now+action*50L,action,cell.width/2f,cell.top+cell.height/2f,0)
-                                          list.dispatchTouchEvent(e)
-                                          e.recycle()
-                                      }
-                                  }
-                              },2000)
-                          }
-                      },1500)
-                      fun poll() {
-                          if(binding!!.buttonStart.visibility==View.VISIBLE) android.util.Log.i("VoiceUI","installed $target")
-                          else list.postDelayed({poll()},1000)
+                      if (row < 0) {
+                          android.widget.Toast.makeText(this, "Language already installed. Manage voices in SherpaTTS.", android.widget.Toast.LENGTH_LONG).show()
+                          finish()
+                          return
                       }
-                      poll()
+                      list.post {
+                          if (!isFinishing && !isDestroyed) {
+                              list.performItemClick(list, row, row.toLong())
+                              fun completed() {
+                                  if (isFinishing || isDestroyed) return
+                                  if (binding!!.buttonStart.visibility == View.VISIBLE) {
+                                      android.util.Log.i("VoiceUI", "installed $target")
+                                      setResult(RESULT_OK)
+                                      finish()
+                                  } else list.postDelayed({ completed() }, 600)
+                              }
+                              list.postDelayed({ completed() }, 1000)
+                          }
+                      }
                   }
           ''' + s[i:]
           p.write_text(s)
-
-          p=next(Path("app/src/main").rglob('TtsService.kt'))
-          s=p.read_text().replace('callback.start(tts.sampleRate()', 'Log.i("VoicePCM", "synthesis system=" + preferenceHelper.applySystemSpeed() + " rate=" + request.speechRate + " pitch=" + request.pitch + " " + language + " " + request.charSequenceText.length)\n        callback.start(tts.sampleRate()').replace('cb.audioAvailable(samples, offset, bytesToWrite)','val status = cb.audioAvailable(samples, offset, bytesToWrite)\n            if (offset == 0) Log.i("VoicePCM", "delivered " + samples.size + " status " + status + " nonzero " + samples.any { it.toInt()!=0 })')
-          p.write_text(s)
           END_FILE
           python3 select.py
+          rm select.py
+          sed -i 's/applicationId = "org.woheller69.ttsengine"/applicationId = "org.woheller69.ttsengine.ciyue"/' app/build.gradle.kts
+          sed -i 's/>SherpaTTS</>SherpaTTS (Ciyue)</g' app/src/main/res/values/strings.xml
+          git diff > "$GITHUB_WORKSPACE/companion.patch"
+          git ls-files -z | tar --null -T - -czf "$GITHUB_WORKSPACE/companion-source.tar.gz"
           bash gradlew --no-daemon :app:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/sherpa.apk"
           unzip -l "$GITHUB_WORKSPACE/sherpa.apk" | grep 'lib/x86_64/' | head
+      - uses: actions/upload-artifact@v7
+        with:
+          name: SherpaTTS-Ciyue
+          path: |
+            sherpa.apk
+            companion.patch
+            companion-source.tar.gz
       - run: |
           flutter pub get
           mkdir -p results
-          dart format lib/services/tts.dart test/sherpa_speech_test.dart
+          dart format lib/services/tts.dart lib/services/android_speech.dart lib/ui/pages/settings/audio.dart
+          cp lib/ui/pages/settings/audio.dart results/audio.txt
           cp lib/services/tts.dart results/formatted.txt
           sudo apt-get update && sudo apt-get install -y libgtk-3-dev libx11-dev libxi-dev pkg-config
           flutter test test/sherpa_speech_test.dart
@@ -405,7 +400,7 @@ jobs:
             adb shell wm density 300
             timeout 90 adb install sherpa.apk
             timeout 90 adb install build/app/outputs/flutter-apk/app-common-debug.apk
-            adb shell pm clear org.woheller69.ttsengine
+            adb shell pm clear org.woheller69.ttsengine.ciyue
             adb shell pm clear org.eu.mumulhl.ciyue
             adb logcat -G 16M
             adb logcat -c
@@ -413,5 +408,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ui-audio-${{ matrix.fa }}
+          name: voice-recordings
           path: results/
+
