@@ -83,8 +83,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [31, 35]
-        rate: [44100, 48000]
+        api: [35]
+        rate: [44100]
+        image: [default, google_apis]
+        backend: [standard, legacy]
     env:
       DRIVER: grpc
       RATE: ${{ matrix.rate }}
@@ -113,8 +115,8 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
-          sdkmanager platform-tools emulator 'system-images;android-${{ matrix.api }};google_apis;x86_64'
-          echo no | avdmanager create avd -n convo -k 'system-images;android-${{ matrix.api }};google_apis;x86_64'
+          sdkmanager platform-tools emulator 'system-images;android-${{ matrix.api }};${{ matrix.image }};x86_64'
+          echo no | avdmanager create avd -n convo -k 'system-images;android-${{ matrix.api }};${{ matrix.image }};x86_64'
       - name: Record and decode
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
@@ -133,12 +135,15 @@ jobs:
           if [ "$DRIVER" = grpc ]; then opts=""; fi
           "$ANDROID_HOME/emulator/emulator" -help-audio || true
           sox /tmp/sample.wav -r "$RATE" -c 1 -b 16 -e signed-integer /tmp/feed.raw pad 0.75 1.6
-          "$ANDROID_HOME/emulator/emulator" @convo $opts -verbose -grpc-use-token -no-window -no-snapshot -gpu swiftshader_indirect -no-boot-anim -memory 4096  > /tmp/emu.log 2>&1 &
+          if [ "${{ matrix.backend }}" = legacy ]; then opts="-feature -VirtioSnd"; fi
+          "$ANDROID_HOME/emulator/emulator" @convo -allow-host-audio $opts -verbose -grpc-use-token -no-window -no-snapshot -gpu swiftshader_indirect -no-boot-anim -memory 4096  > /tmp/emu.log 2>&1 &
           sleep 3
           tail -10 /tmp/emu.log
           trap 'tail -30 /tmp/emu.log; timeout 8 adb logcat -d | grep -E "PROBE|FATAL|UnsatisfiedLink|AndroidRuntime|onnxruntime" | tail -60 || true' EXIT
           timeout 120 adb wait-for-device
           timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
+          adb root || true
+          adb wait-for-device
           adb shell input keyevent 82
           adb install -g build/app/outputs/flutter-apk/app-common-debug.apk
           pkg=org.eu.mumulhl.ciyue
@@ -194,18 +199,21 @@ jobs:
           send(feed(),timeout=36,metadata=(('authorization','Bearer '+token),))
           PY
           adb shell 'cat /proc/asound/pcm; cat /proc/asound/card0/pcm0c/sub0/status' || true
+          adb shell getprop | grep -Ei 'audio|sound|alsa' || true
           adb shell am start -n $pkg/.MainActivity
           for i in {1..50}; do if adb logcat -d -s flutter | grep -q 'PROBE start'; then break; fi; sleep .1; done
           /tmp/mic/bin/python -u /tmp/inject.py &
 
           sleep 2
           pactl list short source-outputs
+          adb shell cat /proc/asound/card0/pcm0c/sub0/status || true
           adb shell dumpsys audio | grep -iE 'silenced|recording config|AudioRecordingConfiguration' | tail -12 || true
           for i in {1..60}; do adb logcat -d -s flutter > /tmp/result; if grep -q 'PROBE done' /tmp/result; then break; fi; sleep 3; done
           pactl list short source-outputs
           adb logcat -d | grep -Ei 'AudioRecord|audio_hw|microphone' | tail -15 || true
           grep 'PROBE bluetooth PASS' /tmp/result
           grep 'PROBE whisper PASS' /tmp/result
+          sleep 4
           if ! grep 'PROBE mic PASS' /tmp/result; then
             adb shell 'timeout 9 tinycap /data/local/tmp/input.wav -D 0 -d 0 -r 48000 -c 2 -b 16 -t 7' &
             sleep 1
