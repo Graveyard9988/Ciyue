@@ -11,8 +11,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: 21477de8dfe88e2bba84db0f2769b885cf16449a
           submodules: recursive
           persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: harness
+          sparse-checkout: lib/warm.dart
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - run: cp harness/lib/warm.dart lib/warm.dart && mv harness "$RUNNER_TEMP/ciyue-harness"
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.50.3
