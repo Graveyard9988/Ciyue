@@ -1,0 +1,38 @@
+name: Combined 989
+on:
+  push:
+    branches: [ci/verify-989-3b678c82]
+    paths: [.github/workflows/combined989.yml]
+permissions:
+  contents: read
+jobs:
+  combined:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - name: Merge pinned heads
+        run: |
+          git config user.email ci@example.invalid
+          git config user.name CI
+          git fetch https://github.com/mumu-lhl/Ciyue.git f08a58e21e4168cfbf252f6e20f5b69d0e591fa6 e204e47b321f16a80c94ec7423172ecaa30b93dc 40714dfef5881608d45593c34b4a6a36fae842da 12c3339800f380aed98c17f266d64c6d707383af dc3170bf7daa70e7aabfa4a17e024bfcb0ddad5d 76389b2da07cb2699f9b753c9917b18736c82fd1 7ee3dba76d31a1b750cf5ac34896a918ab2a2db1
+          for ref in f08a58e21e4168cfbf252f6e20f5b69d0e591fa6 e204e47b321f16a80c94ec7423172ecaa30b93dc 40714dfef5881608d45593c34b4a6a36fae842da 12c3339800f380aed98c17f266d64c6d707383af dc3170bf7daa70e7aabfa4a17e024bfcb0ddad5d 76389b2da07cb2699f9b753c9917b18736c82fd1 7ee3dba76d31a1b750cf5ac34896a918ab2a2db1; do git merge --no-edit --no-ff "$ref"; done
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.3
+          cache: true
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libgtk-3-dev libx11-dev libxi-dev libxtst6 libxfixes3 xvfb xauth xclip
+          flutter pub get
+          flutter gen-l10n
+          dart tools/check_arb_keys.dart
+      - run: xvfb-run -a flutter test test/services/desktop_selection_x11_test.dart --reporter expanded
+      - if: always()
+        run: xvfb-run -a flutter test --reporter expanded
+      - if: always()
+        run: flutter analyze
