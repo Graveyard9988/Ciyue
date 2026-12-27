@@ -1,0 +1,213 @@
+name: Ciyue voice companion
+on:
+  push:
+    branches: [ci/voice-994-review]
+permissions:
+  contents: read
+jobs:
+  emulator:
+    timeout-minutes: 50
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+      - name: Exercise audio settings in the PR checkout
+        run: |
+          cat > lib/ui_probe.dart <<'END_FILE'
+          import 'dart:io';
+          import 'dart:async';
+          import 'package:material_ui/material_ui.dart';
+          import 'package:flutter_test/flutter_test.dart' show find, Finder, LiveWidgetController;
+          import 'package:ciyue/ui/pages/settings/audio.dart';
+          import 'package:ciyue/ui/core/app_dropdown.dart';
+          import 'package:ciyue/core/app_globals.dart';
+          import 'package:ciyue/repositories/settings.dart';
+          Future<void> delay([int ms=800])=>Future.delayed(Duration(milliseconds:ms));
+          final driver=LiveWidgetController(WidgetsBinding.instance);
+          Finder inside(Type t,Finder child)=>find.descendant(of:find.byType(t),matching:child);
+          Future<void> until(bool Function() ok,String label,[int seconds=20])async{
+           for(var i=0;i<seconds*2;i++){if(ok())return;await delay(500);}
+           throw StateError("Timeout $label");
+          }
+          Future<void> tap(Finder f)async{
+           await until(()=>f.evaluate().isNotEmpty,"widget",10);
+           await Scrollable.ensureVisible(f.evaluate().first,alignment:0.45);
+           await delay(450);
+           await driver.tap(f.first);
+           await delay();
+          }
+          Future<void> input(Finder scope,String value)async{
+           final el=find.descendant(of:scope,matching:find.byType(EditableText));
+           await Scrollable.ensureVisible(el.evaluate().first,alignment:0.45);await delay(900);
+           final state=(el.evaluate().first as StatefulElement).state as EditableTextState;
+           state.updateEditingValue(TextEditingValue(text:value,selection:TextSelection.collapsed(offset:value.length)));
+           await delay(400);FocusManager.instance.primaryFocus?.unfocus();await delay();
+          }
+          late NavigatorState nav;
+          Future<void> open(Widget w)async{
+           nav.popUntil((r)=>r.isFirst);await delay();
+           unawaited(nav.push(MaterialPageRoute<void>(builder:(_)=>w)));await delay(1600);
+          }
+          Future<void> audio()async{
+           await open(const AudioSettingsPage());
+           for(int i=0;i<10 && find.byType(TTSEngines).evaluate().isEmpty;i++){
+             await driver.drag(find.byType(ListView).first,const Offset(0,-360));await delay();
+           }
+           await tap(inside(TTSEngines,find.byIcon(Icons.refresh)));
+           await tap(inside(TTSEngines,find.byType(AppDropdown<String>)));
+           await tap(find.text('SherpaTTS (Ciyue)').last);
+           await until(()=>settings.ttsEngine=='org.woheller69.ttsengine.ciyue','engine',45);
+           await delay(2500);
+           await tap(inside(TTSEngines,find.byIcon(Icons.refresh)));
+           for(final name in ['Download Persian voice (Gyro)','Download English voice (Ryan)','Download English voice (Ryan)']){
+             print('VOICE_REQUEST $name');
+             await tap(find.text(name));
+             await delay(2200);
+             await until(()=>WidgetsBinding.instance.lifecycleState==AppLifecycleState.resumed,'return $name',190);
+             await delay(1800);
+             final code=name.contains('Gyro')?'fa':'en';
+             await until(()=>ttsLanguages.any((v)=>v.toString().startsWith(code)),'refresh $code');
+             print('LANGUAGE_REFRESH $code $ttsLanguages');
+             print('VOICE_RETURN $name');
+           }
+           await delay(2500);
+          }
+          Future<void> runUi()async{
+           await delay(14500);
+           nav=(find.byType(Navigator).evaluate().first as StatefulElement).state as NavigatorState;
+           for(final act in [audio]){
+             try{await act();}catch(e,st){
+               print('UI_FAIL $e $st');
+               print('UI_TEXT ${find.byType(Text).evaluate().map((e)=>(e.widget as Text).data).take(25).join("|")}');await delay(2400);
+             }
+           }
+           print('UI_DONE');
+          }
+          END_FILE
+          sed -i '1i import "ui_probe.dart" as probe;' lib/main.dart
+          sed -i '/^void main(List<String> args) async {/a\  probe.runUi();' lib/main.dart
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.3
+          cache: true
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Build separate SherpaTTS debug APK for x86_64
+        run: |
+          git clone --no-checkout https://github.com/woheller69/ttsEngine.git /tmp/external-tts
+          cd /tmp/external-tts
+          git checkout --detach ce6a45cfea557ce3fc9080f92be3d7bdc795bb61
+          cat > select.py <<'END_FILE'
+          from pathlib import Path
+          p=next(Path('app/src/main').rglob('ManageLanguagesActivity.kt'))
+          s=p.read_text()
+          i=s.index('        binding!!.coquiModelList.adapter')
+          s=s[:i]+'''        val target = intent.getStringExtra("ciyue.model")
+                  if (target != null && (callingPackage ?: "") in setOf("org.eu.mumulhl.ciyue", "org.eu.mumulhl.ciyue.dev", "org.eu.mumulhl.ciyue.full", "org.eu.mumulhl.ciyue.full.dev") &&
+                      target in listOf("fa_IR-gyro-medium", "en_US-ryan-medium")) {
+                      val row = showPiperModels.indexOf(target)
+                      val list = binding!!.piperModelList
+                      if (row < 0) {
+                          val code = Locale(target.substringBefore("_")).isO3Language
+                          val current = installedLanguages.firstOrNull { it.lang == code }
+                          setResult(when {
+                              current == null -> RESULT_FIRST_USER + 1
+                              current.name == target && current.type == "vits-piper" -> RESULT_OK
+                              else -> RESULT_FIRST_USER
+                          })
+                          finish()
+                          return
+                      }
+                      list.post {
+                          if (!isFinishing && !isDestroyed) {
+                              list.performItemClick(list, row, row.toLong())
+                              fun completed() {
+                                  if (isFinishing || isDestroyed) return
+                                  if (db.allInstalledLanguages.any { it.name == target && it.type == "vits-piper" }) {
+                                      android.util.Log.i("VoiceUI", "installed $target")
+                                      setResult(RESULT_OK)
+                                      finish()
+                                  } else list.postDelayed({ completed() }, 600)
+                              }
+                              list.postDelayed({ completed() }, 1000)
+                          }
+                      }
+                  }
+          ''' + s[i:]
+          p.write_text(s)
+          END_FILE
+          python3 select.py
+          rm select.py
+          sed -i 's/applicationId = "org.woheller69.ttsengine"/applicationId = "org.woheller69.ttsengine.ciyue"/' app/build.gradle.kts
+          sed -i 's/>SherpaTTS</>SherpaTTS (Ciyue)</g' app/src/main/res/values/strings.xml
+          bash gradlew --no-daemon :app:assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/sherpa.apk"
+          unzip -l "$GITHUB_WORKSPACE/sherpa.apk" | grep 'lib/x86_64/' | head
+      - run: |
+          flutter pub get
+          sudo apt-get update && sudo apt-get install -y libgtk-3-dev libx11-dev libxi-dev pkg-config
+          flutter test test/sherpa_speech_test.dart
+          flutter build apk --debug --flavor common --target-platform android-x64
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run Android 13 directly
+        run: |
+            export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+            set -e
+            df -h /
+            ls -l /dev/kvm
+            ls "$ANDROID_HOME/system-images" || true
+            timeout 240 sdkmanager "system-images;android-33;google_apis;x86_64"
+            export ANDROID_AVD_HOME="$HOME/.android/avd"
+            export ANDROID_USER_HOME="$HOME/.android"
+            export ANDROID_EMULATOR_HOME="$HOME/.android"
+            mkdir -p "$ANDROID_AVD_HOME"
+            echo no | timeout 60 avdmanager create avd -n ci -p "$ANDROID_AVD_HOME/ci.avd" -k "system-images;android-33;google_apis;x86_64" --force
+            ls -al "$ANDROID_AVD_HOME"
+            test -s "$ANDROID_AVD_HOME/ci.avd/config.ini"
+            printf 'avd.ini.encoding=UTF-8\npath=%s/ci.avd\ntarget=android-33\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/ci.ini"
+            emulator -list-avds | grep ci
+            sudo apt-get update -qq
+            sudo apt-get install -y pulseaudio pulseaudio-utils libasound2-plugins xvfb
+            export DISPLAY=:99
+            Xvfb :99 -screen 0 1600x3200x24 >/tmp/x11.log 2>&1 &
+            printf 'pcm.!default { type pulse }\nctl.!default { type pulse }\n' > ~/.asoundrc
+            timeout 20 adb start-server
+            nohup emulator -avd ci -no-audio -no-boot-anim -grpc-use-token -gpu swiftshader_indirect -no-snapshot -no-metrics -memory 3072 -cores 2 </dev/null > emulator.log 2>&1 &
+            trap 'tail -40 emulator.log; timeout 10 adb logcat -b crash -d || true; timeout 10 adb emu kill || true' EXIT
+            sleep 6
+            tail -35 emulator.log
+            timeout 150 adb wait-for-device
+            for i in $(seq 1 60); do
+              if timeout 6 adb shell getprop sys.boot_completed | grep -q 1; then break; fi
+              sleep 3
+            done
+            timeout 20 adb shell input keyevent 82
+            adb shell getprop ro.product.cpu.abilist
+            adb shell wm size 1440x3000
+            adb shell wm density 300
+            timeout 90 adb install sherpa.apk
+            timeout 90 adb install build/app/outputs/flutter-apk/app-common-debug.apk
+            adb shell pm clear org.woheller69.ttsengine.ciyue
+            adb shell pm clear org.eu.mumulhl.ciyue
+            adb logcat -G 16M
+            adb logcat -c
+            adb shell am start -n org.eu.mumulhl.ciyue/org.eu.mumulhl.ciyue.MainActivity
+            for i in $(seq 1 240); do
+              logs=$(adb logcat -d -s flutter VoiceUI AndroidRuntime)
+              if grep -q UI_FAIL <<< "$logs"; then echo "$logs" | tail -50; exit 1; fi
+              if grep -q UI_DONE <<< "$logs"; then
+                echo "$logs" | grep -E 'LANGUAGE_REFRESH|VOICE_RETURN|UI_ENGINE|UI_DONE'
+                test "$(grep -c LANGUAGE_REFRESH <<< "$logs")" = 3
+                exit 0
+              fi
+              sleep 2
+            done
+            exit 1
