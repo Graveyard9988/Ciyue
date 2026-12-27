@@ -256,6 +256,8 @@ class _Worker {
 }
 
 class SpeechSession {
+  // Bound native memory even if the conversation page stays open.
+  Timer? _idle;
   _Worker? _worker;
   String? _path;
   Future<void> _tail = Future.value();
@@ -279,11 +281,14 @@ class SpeechSession {
         }
       }
       if (_closed) throw StateError("Speech session closed");
+      _idle?.cancel();
       if (_path != persianDir) _release();
       _path = persianDir;
       final worker = _worker ??= _Worker();
       try {
-        return await worker.decode(persianDir, pcm);
+        final result = await worker.decode(persianDir, pcm);
+        _idle = Timer(const Duration(minutes: 2), _release);
+        return result;
       } catch (_) {
         _release();
         rethrow;
@@ -294,6 +299,7 @@ class SpeechSession {
   }
 
   void _release() {
+    _idle?.cancel();
     _worker?.close();
     _worker = null;
   }
