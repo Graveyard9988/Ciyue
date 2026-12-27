@@ -5,6 +5,13 @@ s = p.read_text()
 i = s.index('        val installedLanguages = db.allInstalledLanguages')
 p.write_text(s[:i]+'''        val seed = File(getExternalFilesDir(null), "engUS")
         if (db.allInstalledLanguages.none { it.lang == "eng" }) {
+            seed.mkdirs()
+            for (filename in listOf("model.onnx", "tokens.txt", "name")) {
+                assets.open("seed/" + filename).use { source ->
+                    File(seed, filename).outputStream().use { source.copyTo(it) }
+                }
+            }
+            File(getExternalFilesDir(null), "fail-once").createNewFile()
             val seedName = File(seed, "name").readText().trim()
             db.addLanguage(seedName, "eng", "US", 0, 1f, 1f, "vits-piper")
             android.util.Log.i("VoiceUI", "Seeded " + seedName)

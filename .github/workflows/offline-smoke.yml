@@ -117,6 +117,19 @@ jobs:
           git checkout --detach ce6a45cfea557ce3fc9080f92be3d7bdc795bb61
           python3 "$GITHUB_WORKSPACE/harness/companion/apply.py"
           python3 "$GITHUB_WORKSPACE/harness/companion/fixture.py"
+          mkdir -p /tmp/engUS
+          for voice in en_US-lessac-medium en_US-amy-medium en_US-joe-medium; do
+            for owner in csukuangfj csukuangfj2; do
+              url="https://huggingface.co/$owner/vits-piper-$voice/resolve/main"
+              if curl -fsSL --max-time 95 "$url/$voice.onnx" -o /tmp/engUS/model.onnx && curl -fsSL --max-time 30 "$url/tokens.txt" -o /tmp/engUS/tokens.txt; then
+                echo "$voice" > /tmp/engUS/name
+                break 2
+              fi
+            done
+          done
+          test -s /tmp/engUS/name
+          mkdir -p app/src/main/assets
+          cp -r /tmp/engUS app/src/main/assets/seed
           bash gradlew --no-daemon :app:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/sherpa.apk"
           unzip -l "$GITHUB_WORKSPACE/sherpa.apk" | grep 'lib/x86_64/' | head
@@ -172,21 +185,6 @@ jobs:
             timeout 90 adb install build/app/outputs/flutter-apk/app-common-debug.apk
             adb shell pm clear org.woheller69.ttsengine.ciyue
             adb shell pm clear org.eu.mumulhl.ciyue
-            mkdir -p /tmp/engUS
-            for voice in en_US-lessac-medium en_US-amy-medium en_US-joe-medium; do
-              for owner in csukuangfj csukuangfj2; do
-                url="https://huggingface.co/$owner/vits-piper-$voice/resolve/main"
-                if curl -fsSL --max-time 95 "$url/$voice.onnx" -o /tmp/engUS/model.onnx && curl -fsSL --max-time 30 "$url/tokens.txt" -o /tmp/engUS/tokens.txt; then
-                  echo "$voice" > /tmp/engUS/name
-                  break 2
-                fi
-              done
-            done
-            test -s /tmp/engUS/name
-            dir=/sdcard/Android/data/org.woheller69.ttsengine.ciyue/files
-            adb shell mkdir -p "$dir"
-            adb push /tmp/engUS "$dir/"
-            adb shell touch "$dir/fail-once"
             adb logcat -G 16M
             adb logcat -c
             adb shell am start -n org.eu.mumulhl.ciyue/org.eu.mumulhl.ciyue.MainActivity
