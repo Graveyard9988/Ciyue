@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        driver: [pulse, grpc]
+        driver: [alsa, grpc, pulse]
     env:
       DRIVER: ${{ matrix.driver }}
     runs-on: ubuntu-latest
@@ -87,7 +87,7 @@ jobs:
       - name: Prepare model and emulator
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y pulseaudio pulseaudio-utils espeak-ng sox
+          sudo apt-get install -y pulseaudio pulseaudio-utils libasound2-plugins alsa-utils espeak-ng sox
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
           cd /tmp
@@ -101,8 +101,8 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
-          sdkmanager platform-tools emulator 'system-images;android-35;google_apis;x86_64'
-          echo no | avdmanager create avd -n convo -k 'system-images;android-35;google_apis;x86_64'
+          sdkmanager platform-tools emulator 'system-images;android-31;google_apis;x86_64'
+          echo no | avdmanager create avd -n convo -k 'system-images;android-31;google_apis;x86_64'
       - name: Record and decode
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
@@ -114,9 +114,16 @@ jobs:
           pactl info
           sed -i '/^hw.audioInput/d;/^hw.audioOutput/d' "$ANDROID_AVD_HOME/convo.avd/config.ini"
           printf 'hw.audioInput=yes\nhw.audioOutput=yes\n' >> "$ANDROID_AVD_HOME/convo.avd/config.ini"
-          export LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libpulse.so.0
-          "$ANDROID_HOME/emulator/emulator" @convo -grpc-use-token -no-window -no-snapshot -gpu swiftshader_indirect -no-boot-anim -memory 4096  > /tmp/emu.log 2>&1 &
-          unset LD_PRELOAD
+          echo 'pcm.!default { type pulse }' > ~/.asoundrc
+          echo 'ctl.!default { type pulse }' >> ~/.asoundrc
+          opts="-audio alsa"
+          if [ "$DRIVER" = pulse ]; then opts="-audio pa"; fi
+          if [ "$DRIVER" = grpc ]; then opts=""; fi
+          "$ANDROID_HOME/emulator/emulator" -help-audio || true
+          sox /tmp/sample.wav -r 44100 -c 1 -b 16 -e signed-integer /tmp/feed.raw pad 0.15 1.6
+          "$ANDROID_HOME/emulator/emulator" @convo $opts -verbose -grpc-use-token -no-window -no-snapshot -gpu swiftshader_indirect -no-boot-anim -memory 4096  > /tmp/emu.log 2>&1 &
+          sleep 3
+          tail -10 /tmp/emu.log
           trap 'tail -30 /tmp/emu.log; timeout 8 adb logcat -d | grep -E "PROBE|FATAL|UnsatisfiedLink|AndroidRuntime|onnxruntime" | tail -60 || true' EXIT
           timeout 120 adb wait-for-device
           timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
@@ -137,7 +144,9 @@ jobs:
           paplay --device=voice /tmp/loop.wav &
           pactl list short sources
 
-          sleep 2
+          arecord -D default -f S16_LE -r 16000 -c 1 -d 7 /tmp/monitor.wav || true
+          sox /tmp/monitor.wav -n stat || true
+          adb shell 'which tinycap; cat /proc/asound/cards; getprop |grep -i audio' || true
           pactl list short source-outputs
           pactl list short sink-inputs
           for id in $(pactl list short source-outputs | cut -f1); do pactl move-source-output "$id" voice.monitor || true; done
@@ -161,22 +170,21 @@ jobs:
           print('running emulators',len(files))
           cfg=dict(l.strip().split('=',1) for l in files[0].read_text().splitlines() if '=' in l)
           token=cfg['grpc.token']
-          audio=open('/tmp/speech.raw','rb').read()
-          fmt=pb.Format(rate=16000,format=1,mode=0)
+          audio=open('/tmp/feed.raw','rb').read()
+          fmt=pb.Format(rate=44100,format=1,mode=1)
           def feed():
               for _ in range(4):
-                  for i in range(0,len(audio),640):
-                      yield pb.Packet(format=fmt,audio=audio[i:i+640]).SerializeToString()
-                      time.sleep(.003)
+                  for i in range(0,len(audio),1764):
+                      yield pb.Packet(format=fmt,audio=audio[i:i+1764]).SerializeToString()
+                      time.sleep(.0198)
           channel=grpc.insecure_channel('127.0.0.1:'+cfg['grpc.port'])
           send=channel.stream_unary('/android.emulation.control.EmulatorController/injectAudio')
           send(feed(),timeout=36,metadata=(('authorization','Bearer '+token),))
           PY
+          if [ "$DRIVER" = grpc ]; then /tmp/mic/bin/python -u /tmp/inject.py & fi
           adb shell am start -n $pkg/.MainActivity
           for i in {1..50}; do if adb logcat -d -s flutter | grep -q 'PROBE bluetooth PASS'; then break; fi; sleep .2; done
-          if [ "$DRIVER" = grpc ]; then
-            /tmp/mic/bin/python -u /tmp/inject.py &
-          fi
+
           sleep 2
           pactl list short source-outputs
           adb shell dumpsys audio | grep -iE 'silenced|recording config|AudioRecordingConfiguration' | tail -12 || true
