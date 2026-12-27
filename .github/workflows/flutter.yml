@@ -1,16 +1,83 @@
-name: Verify model manifests
+name: Speech comparison
 on:
   push:
     branches: [ci/sherpa204-ocr-asr-4745aed]
-permissions: {}
+permissions:
+  contents: read
 jobs:
-  manifest:
+  benchmark:
     runs-on: ubuntu-latest
     steps:
-      - run: |
-          for model in PaddlePaddle/PP-OCRv6_tiny_det_onnx iw4p/ketab-ocr; do
-            curl -fsSL --retry 3 "https://huggingface.co/api/models/$model?blobs=true" | jq '{sha,license:.cardData.license,files:[.siblings[]|select(.rfilename=="inference.onnx" or .rfilename=="models/v10.onnx" or (.rfilename|contains("LICENSE")))]}'
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Prepare FLEURS recordings and PP-OCRv6
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y pulseaudio pulseaudio-utils libasound2-plugins sox fonts-dejavu-core
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install -q Pillow PyYAML sherpa-onnx numpy
+          mkdir -p input/ocr
+          for i in 1 2 3; do curl -fsSL --retry 3 https://raw.githubusercontent.com/iw4p/ketab-ocr/dcd782eb873f4da5d0ffaf6700aff4fd0a51631b/assets/example_$i.png -o /tmp/$i.png; done
+          cd input
+          get() { curl -fsSL --retry 4 --retry-all-errors "$1" -o "$2"; }
+          for lang in fa_ir en_us; do
+            url=https://huggingface.co/datasets/google/fleurs/resolve/main/data/$lang
+            get "$url/test.tsv" /tmp/$lang.tsv
+            get "$url/audio/test.tar.gz" /tmp/$lang.tar.gz
           done
-          curl -fsSL https://huggingface.co/iw4p/ketab-ocr/resolve/main/models/v10.onnx -o /tmp/m
-          pip install -q onnxruntime
-          python -c 'import onnxruntime as o,base64;print("KEYS",base64.b64encode(o.InferenceSession("/tmp/m").get_modelmeta().custom_metadata_map["alphabet"].encode()).decode())'
+          /tmp/venv/bin/python - <<'PY'
+          import tarfile,pathlib,subprocess,json,yaml
+          from PIL import Image,ImageDraw,ImageFont
+          refs={}
+          for lang in ['fa_ir','en_us']:
+              names={r[1]:r[3] for r in (line.split('\t') for line in open('/tmp/'+lang+'.tsv')) if len(r)>3}
+              i=0
+              with tarfile.open('/tmp/'+lang+'.tar.gz','r|gz') as tar:
+                  for member in tar:
+                      name=pathlib.Path(member.name).name
+                      if name not in names or not 7<=len(names[name].split())<=17: continue
+                      key=lang[:2]+str(i)
+                      subprocess.run(['sox','-t','wav','-','-r','16000','-c','1','-b','16','-e','signed-integer','/tmp/'+key+'.raw','gain','-n','-3','pad','0.35','1.1'],input=tar.extractfile(member).read(),check=True)
+                      refs[key]=names[name]
+                      print('FLEURS',key,name,refs[key])
+                      i+=1
+                      if i==7:break
+              assert i==7
+          json.dump(refs,open('/tmp/ref.json','w'))
+          PY
+      - name: Verify speech archives
+        run: |
+          cd input
+          for model in small shenava; do
+            dir=sherpa-onnx-whisper-$model
+            if [ "$model" = shenava ]; then dir=sherpa-onnx-nemo-ctc-fa-shenava-koochik-v1.0-non-streaming-int8-2026-06-26; fi
+            curl -fsSL --retry 3 "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$dir.tar.bz2" -o /tmp/model.tbz
+            sum=$(sha256sum /tmp/model.tbz | cut -d' ' -f1)
+            grep -F "$sum" ../lib/services/whisper.dart
+            tar xjf /tmp/model.tbz -C /tmp
+            mkdir "$model"
+            if [ "$model" = shenava ]; then
+              mv /tmp/$dir/{model.int8.onnx,tokens.txt} "$model/"
+            else
+              for f in encoder.int8.onnx decoder.int8.onnx tokens.txt; do mv /tmp/$dir/$model-$f "$model/$f"; done
+            fi
+            mv "$model" "$dir"
+            rm -rf "/tmp/$dir" /tmp/model.tbz
+          done
+          du -sh *
+          /tmp/venv/bin/python - <<'PY'
+          import sherpa_onnx as s,numpy as np,json,glob
+          for language in ['fa','en']:
+              d=glob.glob('sherpa-onnx-*'+('shenava' if language=='fa' else 'small')+'*')[0]
+              common=dict(tokens=d+'/tokens.txt',num_threads=3)
+              r=s.OfflineRecognizer.from_nemo_ctc(model=d+'/model.int8.onnx',**common) if language=='fa' else s.OfflineRecognizer.from_whisper(encoder=d+'/encoder.int8.onnx',decoder=d+'/decoder.int8.onnx',language='en',**common)
+              for i in range(7):
+                  key=language+str(i)
+                  a=np.fromfile('/tmp/'+key+'.raw',dtype=np.int16).astype(np.float32)/32768
+                  for rate in [16000,15000,17000]:
+                      st=r.create_stream()
+                      st.accept_waveform(rate,a)
+                      r.decode_stream(st)
+                      print('READ',key,rate,st.result.text,flush=True)
+          PY
