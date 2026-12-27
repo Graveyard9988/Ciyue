@@ -1,84 +1,176 @@
-name: Ciyue speech and OCR
+name: ASR and OCR device measurements
 on:
   push:
     branches: [ci/sherpa204-ocr-asr-4745aed]
 permissions:
   contents: read
+  actions: read
 jobs:
-  build:
+  device:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 48
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - pr: 989
-            commit: 4928d19d92751a19944dc3443233477f17033627
-          - pr: 992
-            commit: 2f1d6ac9b0b5a60a3968c42db208492c65c20483
+        pr: [989, 992]
+    env:
+      PR: ${{ matrix.pr }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ matrix.commit }}
-          submodules: recursive
           persist-credentials: false
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 21
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: 3.50.3
-          cache: true
-      - name: Attach test driver to normal Ciyue startup
+      - name: Prepare FLEURS recordings and PP-OCRv6
         run: |
-          cat >lib/probe.dart <<'DART'
-          import 'dart:io';
-          import 'dart:convert';
-          import 'dart:async';
-          import 'package:flutter/material.dart';
-          import 'core/app_router.dart' show navigatorKey;
-          import 'ui/pages/translate/conversation_page.dart';
-          import 'services/image_ocr.dart';
-          Future<void> probe() async {
-            final root=Directory.systemTemp.path;
-            try {
-              final conf=File('$root/../app_flutter/screen_ocr_models');
-              await conf.parent.create(recursive:true);
-              await conf.writeAsString(jsonEncode([{'directory':'$root/ocr','scripts':['persian']}]));
-              for(final file in ['page','side','blank','mixed']){
-                final r=await ImageOcr.recognize('$root/$file.png',rotation:file=='side'?90:0);
-                print('LIVE OCR '+jsonEncode([file,r.text,r.tokens.map((t)=>[t.text,t.left,t.top]).toList()]));
-              }
-              final key=GlobalKey();
-              for(int i=0;i<60&&navigatorKey.currentState==null;i++)await Future.delayed(const Duration(seconds:1));
-              navigatorKey.currentState!.push(MaterialPageRoute<void>(builder:(_)=>ConversationPage(key:key)));
-              await Future.delayed(const Duration(seconds:5));
-              final dynamic state=key.currentState!;
-              print('LIVE defaults ${state.persian} ${state.whisper} ${state.modelRoot}');
-              if(!state.persian || state.whisper.name!='small')throw StateError('missing defaults');
-              for(final id in ['fa0','en0','fa1','en1']){
-                final lang=id.substring(0,2);
-                state.fields[lang].clear();
-                print('LIVE begin $id');
-                await state.start(lang);
-                print('LIVE result $id ${state.fields[lang].text}');
-                await Future.delayed(const Duration(seconds:3));
-              }
-              print('LIVE finished');
-            }catch(e,s){print('LIVE ERROR $e $s');}
-          }
-          DART
-          sed -i '1iimport "probe.dart" as diagnostics;' lib/main.dart
-          sed -i '0,/WidgetsFlutterBinding.ensureInitialized();/s//&\n  unawaited(Future<void>.delayed(const Duration(seconds: 12), diagnostics.probe));/' lib/main.dart
-          flutter pub get
-          flutter build apk --debug --flavor common --target-platform android-x64
-      - uses: actions/upload-artifact@v7
+          sudo apt-get update -qq
+          sudo apt-get install -y pulseaudio pulseaudio-utils libasound2-plugins sox fonts-dejavu-core
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install -q Pillow PyYAML grpcio-tools
+          mkdir -p input/ocr
+          cd input
+          get() { curl -fsSL --retry 4 --retry-all-errors "$1" -o "$2"; }
+          for lang in fa_ir en_us; do
+            url=https://huggingface.co/datasets/google/fleurs/resolve/main/data/$lang
+            get "$url/test.tsv" /tmp/$lang.tsv
+            get "$url/audio/test.tar.gz" /tmp/$lang.tar.gz
+          done
+          get https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_det_onnx/resolve/main/inference.onnx ocr/det.onnx
+          get https://huggingface.co/PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx/resolve/14aaedcd75825982689ecf5cd64ab33ee083215a/inference.onnx ocr/rec.onnx
+          get https://huggingface.co/PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx/resolve/14aaedcd75825982689ecf5cd64ab33ee083215a/inference.yml /tmp/rec.yml
+          /tmp/venv/bin/python - <<'PY'
+          import tarfile,pathlib,subprocess,json,yaml
+          from PIL import Image,ImageDraw,ImageFont
+          refs={}
+          for lang in ['fa_ir','en_us']:
+              names={r[1]:r[3] for r in (line.split('\t') for line in open('/tmp/'+lang+'.tsv')) if len(r)>3}
+              i=0
+              with tarfile.open('/tmp/'+lang+'.tar.gz','r|gz') as tar:
+                  for member in tar:
+                      name=pathlib.Path(member.name).name
+                      if name not in names or not 7<=len(names[name].split())<=17: continue
+                      key=lang[:2]+str(i)
+                      subprocess.run(['sox','-t','wav','-','-r','44100','-c','1','-b','16','-e','signed-integer','/tmp/'+key+'.raw','pad','0.75','1.8'],input=tar.extractfile(member).read(),check=True)
+                      refs[key]=names[name]
+                      print('FLEURS',key,name,refs[key])
+                      i+=1
+                      if i==3:break
+              assert i==3
+          json.dump(refs,open('/tmp/ref.json','w'))
+          chars=yaml.safe_load(open('/tmp/rec.yml'))['PostProcess']['character_dict']
+          open('ocr/keys.txt','w').write('\n'.join(map(str,chars))+'\n \n')
+          im=Image.new('RGB',(960,330),'white')
+          im.save('blank.png')
+          draw=ImageDraw.Draw(im)
+          font=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',52)
+          draw.text((870,46),'زبان فارسی',anchor='ra',direction='rtl',font=font,fill='black')
+          draw.text((870,170),'کتاب و دانش',anchor='ra',direction='rtl',font=font,fill='black')
+          im.save('page.png')
+          im.rotate(90,expand=True).save('side.png')
+          im=Image.open('blank.png')
+          ImageDraw.Draw(im).text((870,60),'سال 2026',anchor='ra',direction='rtl',font=font,fill='black')
+          im.save('mixed.png')
+          PY
+      - name: Verify speech archives
+        run: |
+          cd input
+          for model in small shenava; do
+            dir=sherpa-onnx-whisper-$model
+            if [ "$model" = shenava ]; then dir=sherpa-onnx-nemo-ctc-fa-shenava-koochik-v1.0-non-streaming-int8-2026-06-26; fi
+            curl -fsSL --retry 3 "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$dir.tar.bz2" -o /tmp/model.tbz
+            sum=$(sha256sum /tmp/model.tbz | cut -d' ' -f1)
+            grep -F "$sum" ../lib/services/whisper.dart
+            tar xjf /tmp/model.tbz -C /tmp
+            mkdir "$model"
+            if [ "$model" = shenava ]; then
+              mv /tmp/$dir/{model.int8.onnx,tokens.txt} "$model/"
+            else
+              for f in encoder.int8.onnx decoder.int8.onnx tokens.txt; do mv /tmp/$dir/$model-$f "$model/$f"; done
+            fi
+            mv "$model" "$dir"
+            rm -rf "/tmp/$dir" /tmp/model.tbz
+          done
+          du -sh *
+      - name: Wait for instrumented app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in {1..155}; do
+            if gh api repos/$GITHUB_REPOSITORY/actions/runs/52134904610/artifacts --jq '.artifacts[].name' | grep -Fxq app-$PR; then exit 0; fi
+            sleep 12
+          done
+          exit 1
+      - uses: actions/download-artifact@v8
         with:
+          github-token: ${{ github.token }}
+          run-id: 52134904610
           name: app-${{ matrix.pr }}
-          path: build/app/outputs/flutter-apk/app-common-debug.apk
-          retention-days: 2
-      - name: Test OCR ordering and tokenization
+          path: apk
+      - name: Boot Android 12 and exercise native services
         run: |
-          cd android
-          ./gradlew :app:testCommonDebugUnitTest --tests '*OcrTextScriptTest' --tests '*OcrTokenizerTest'
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          export ANDROID_AVD_HOME=$HOME/.android/avd
+          mkdir -p "$ANDROID_AVD_HOME"
+          image='system-images;android-31;google_apis;x86_64'
+          sdkmanager platform-tools emulator "$image"
+          echo no | avdmanager create avd -n asr -k "$image"
+          echo 'disk.dataPartition.size=6G' >> "$ANDROID_AVD_HOME/asr.avd/config.ini"
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=voice
+          pactl set-default-source voice.monitor
+          export PULSE_SOURCE=voice.monitor
+          sed -i '/^hw.audio/d' "$ANDROID_AVD_HOME/asr.avd/config.ini"
+          printf 'hw.audioInput=yes\nhw.audioOutput=yes\n' >> "$ANDROID_AVD_HOME/asr.avd/config.ini"
+          emulator @asr -no-window -no-snapshot -gpu swiftshader_indirect -grpc-use-token -no-boot-anim -memory 4096 >/tmp/emu 2>&1 &
+          trap 'tail /tmp/emu; timeout 10 adb logcat -d | grep -Ei "LIVE |FATAL EXCEPTION|Fatal signal|onnxruntime|UnsatisfiedLinkError|E/flutter|E flutter" | tail -70 || true' EXIT
+          timeout 180 adb wait-for-device
+          timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
+          adb shell input keyevent 82
+          adb shell svc power stayon true
+          unzip -p apk/app-common-debug.apk lib/x86_64/libsherpa-onnx-c-api.so > /tmp/speech.so
+          readelf --dyn-syms -W /tmp/speech.so | grep 'OrtGetApiBase@VERS_1.28.0'
+          adb install -g apk/app-common-debug.apk
+          pkg=org.eu.mumulhl.ciyue
+          adb shell run-as $pkg mkdir -p code_cache files
+          tar -C input -cf - . | adb shell -T "run-as $pkg sh -c 'cd code_cache && tar xf -'"
+          adb shell run-as $pkg du -sh code_cache
+          adb shell "run-as $pkg sh -c 'mv code_cache/sherpa-onnx-* files/'"
+          adb emu avd hostmicon || true
+          cat >/tmp/mic.proto <<'PROTO'
+          syntax = "proto3";
+          package android.emulation.control;
+          message Format { uint64 rate=1; int32 channels=2; int32 format=3; int32 mode=4; }
+          message Packet { Format format=1; bytes audio=3; }
+          PROTO
+          /tmp/venv/bin/python -m grpc_tools.protoc -I/tmp --python_out=/tmp /tmp/mic.proto
+          cat >/tmp/inject.py <<'PY'
+          import grpc,time,os,pathlib,mic_pb2 as pb,subprocess,sys
+          roots=[pathlib.Path(os.getenv('XDG_RUNTIME_DIR','/tmp')),pathlib.Path('/tmp/android-'+os.environ['USER']),pathlib.Path.home()/'.android',pathlib.Path('/run/user/'+str(os.getuid()))]
+          files=[f for r in roots for f in r.glob('**/avd/running/pid_*.ini')]
+          cfg=dict(l.strip().split('=',1) for l in files[0].read_text().splitlines() if '=' in l)
+          token=cfg['grpc.token']
+          fmt=pb.Format(rate=44100,format=1,mode=0)
+          def feed(audio):
+              for i in range(0,len(audio),1764):
+                  yield pb.Packet(format=fmt,audio=audio[i:i+1764]).SerializeToString()
+                  time.sleep(.0002)
+          channel=grpc.insecure_channel('127.0.0.1:'+cfg['grpc.port'])
+          send=channel.stream_unary('/android.emulation.control.EmulatorController/injectAudio')
+          for line in subprocess.Popen(['adb','logcat','-s','flutter'],stdout=subprocess.PIPE,text=True).stdout:
+              if 'LIVE ' not in line:continue
+              print(line.strip(),flush=True)
+              if 'LIVE finished' in line:break
+              if 'LIVE ERROR' in line:sys.exit(1)
+              if 'LIVE begin ' in line:
+                  key=line.strip().split()[-1]
+                  assert key in ['fa0','en0','fa1','en1']
+                  audio=open('/tmp/'+key+'.raw','rb').read()
+                  try: send(feed(audio),timeout=25,metadata=(('authorization','Bearer '+token),))
+                  except grpc.RpcError as e: print(e.code())
+          PY
+          adb logcat -c
+          adb shell am start -W -n $pkg/.MainActivity
+          timeout 400 /tmp/venv/bin/python -u /tmp/inject.py
+          adb logcat -d -s flutter >/tmp/results
+          grep -q 'LIVE finished' /tmp/results
+          test "$(grep -Ec 'LIVE result ... [^ ]' /tmp/results)" = 4
