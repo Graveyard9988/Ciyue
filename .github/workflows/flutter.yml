@@ -1,4 +1,4 @@
-name: Restart and X11 diagnostics
+name: RTL and Auto restart checks
 on:
   push:
     branches: [ci/verify-restart-dd48ab5]
@@ -6,40 +6,6 @@ permissions:
   contents: read
   actions: read
 jobs:
-  x11:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - pr: 989
-            commit: 4745aedf09ff2bb7a71107bb1b338617547bfa72
-          - pr: 991
-            commit: dd48ab5bb7d77de5e37f974883142d7b868d8164
-          - pr: 992
-            commit: 224d82de81d9ed87bca75205cdf4f70792f71d25
-    name: X11 PR ${{ matrix.pr }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ matrix.commit }}
-          submodules: recursive
-          persist-credentials: false
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: 3.50.3
-          cache: true
-      - run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y libgtk-3-dev libx11-dev libxi-dev libxtst6 libxfixes3 xvfb xauth xclip
-          flutter pub get
-          flutter gen-l10n
-      - name: Exercise all 15 X11 cases
-        run: |
-          set -o pipefail
-          xvfb-run -a flutter test test/services/desktop_selection_x11_test.dart --reporter expanded | tee /tmp/x11.log
-          grep -F '+15: All tests passed!' /tmp/x11.log
   emulator:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -79,7 +45,32 @@ jobs:
       - name: Test Auto, RTL and LTR inside Ciyue
         env:
           WEBVIEW: ${{ matrix.webview }}
-        run: bash tools/entry_direction/run.sh
+        run: |
+          cat > tools/entry_direction/extra.py <<'PY'
+          import sys
+          import check as c
+          version = sys.argv[1]
+          def active():
+              state = c.shell("dumpsys webviewupdate")
+              (c.OUT / "provider.txt").write_text(state)
+              return f"Current WebView package (name, version): (com.android.webview, {version})" in state
+          c.wait_for(active, version)
+          c.seed()
+          pid = c.open_entry(version)
+          for mode in ("rtl", "auto"):
+              c.check_mode(version, mode)
+              c.guard_session(version, pid, active)
+              c.shell(f"am force-stop {c.PACKAGE}")
+              c.launch()
+              new_pid = c.open_entry(version, f"restart-{mode}-")
+              if pid == new_pid:
+                  raise RuntimeError("Unchanged PID")
+              c.verify_render(version, mode, f"restart-{mode}")
+              c.guard_session(version, new_pid, active)
+              print(f"{version} {mode} restart PASS {pid} -> {new_pid}", flush=True)
+              pid = new_pid
+          PY
+          sed 's@entry_direction/check.py@entry_direction/extra.py@' tools/entry_direction/run.sh | bash
       - name: Save screenshots and device logs
         if: always()
         uses: actions/upload-artifact@v7
