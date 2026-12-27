@@ -1,4 +1,4 @@
-name: ASR and OCR device measurements
+name: Ciyue speech and OCR
 on:
   push:
     branches: [ci/sherpa204-ocr-asr-4745aed]
@@ -6,7 +6,85 @@ permissions:
   contents: read
   actions: read
 jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: 989
+            commit: 69c5a3b33089733d0aaba542446f6c79ae65ba28
+          - pr: 992
+            commit: 3ee9314d2fefc9e29d33c6c4b1a77a94ed2d5a4b
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.commit }}
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.3
+          cache: true
+      - name: Attach test driver to normal Ciyue startup
+        run: |
+          cat >lib/probe.dart <<'DART'
+          import 'dart:io';
+          import 'dart:convert';
+          import 'dart:async';
+          import 'package:flutter/material.dart';
+          import 'core/app_router.dart' show navigatorKey;
+          import 'ui/pages/translate/conversation_page.dart';
+          import 'services/image_ocr.dart';
+          Future<void> probe() async {
+            final root=Directory.systemTemp.path;
+            try {
+              final conf=File('$root/../app_flutter/screen_ocr_models');
+              await conf.parent.create(recursive:true);
+              await conf.writeAsString(jsonEncode([{'directory':'$root/ocr','scripts':['persian']}]));
+              for(final file in ['page','side','blank','mixed']){
+                final r=await ImageOcr.recognize('$root/$file.png',rotation:file=='side'?90:0);
+                print('LIVE OCR '+jsonEncode([file,r.text,r.tokens.map((t)=>[t.text,t.left,t.top]).toList()]));
+              }
+              final key=GlobalKey();
+              for(int i=0;i<60&&navigatorKey.currentState==null;i++)await Future.delayed(const Duration(seconds:1));
+              navigatorKey.currentState!.push(MaterialPageRoute<void>(builder:(_)=>ConversationPage(key:key)));
+              await Future.delayed(const Duration(seconds:5));
+              final dynamic state=key.currentState!;
+              print('LIVE defaults ${state.persian} ${state.whisper} ${state.modelRoot}');
+              if(!state.persian || state.whisper.toString()!='SpeechModel.small')throw StateError('missing defaults');
+              for(final id in ['fa0','en0','fa1','en1']){
+                final lang=id.substring(0,2);
+                state.fields[lang].clear();
+                print('LIVE begin $id');
+                await state.start(lang);
+                print('LIVE result $id ${state.fields[lang].text}');
+                await Future.delayed(const Duration(seconds:3));
+              }
+              print('LIVE finished');
+            }catch(e,s){print('LIVE ERROR $e $s');}
+          }
+          DART
+          sed -i '1iimport "probe.dart" as diagnostics;' lib/main.dart
+          sed -i '0,/WidgetsFlutterBinding.ensureInitialized();/s//&\n  unawaited(Future<void>.delayed(const Duration(seconds: 12), diagnostics.probe));/' lib/main.dart
+          flutter pub get
+          flutter build apk --debug --flavor common --target-platform android-x64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-${{ matrix.pr }}
+          path: build/app/outputs/flutter-apk/app-common-debug.apk
+          retention-days: 2
+      - name: Test OCR ordering and tokenization
+        run: |
+          cd android
+          ./gradlew :app:testCommonDebugUnitTest --tests '*OcrTextScriptTest' --tests '*OcrTokenizerTest'
   device:
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 48
     strategy:
@@ -99,19 +177,8 @@ jobs:
             rm -rf "/tmp/$dir" /tmp/model.tbz
           done
           du -sh *
-      - name: Wait for instrumented app
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for i in {1..155}; do
-            if gh api repos/$GITHUB_REPOSITORY/actions/runs/52162441629/artifacts --jq '.artifacts[].name' | grep -Fxq app-$PR; then exit 0; fi
-            sleep 12
-          done
-          exit 1
       - uses: actions/download-artifact@v8
         with:
-          github-token: ${{ github.token }}
-          run-id: 52162441629
           name: app-${{ matrix.pr }}
           path: apk
       - name: Boot Android 12 and exercise native services
@@ -177,7 +244,7 @@ jobs:
                   assert key in ['fa0','en0','fa1','en1']
                   audio=open('/tmp/'+key+'.raw','rb').read()
                   time.sleep(1.4)
-                  try: send(feed(audio),timeout=16,metadata=(('authorization','Bearer '+token),))
+                  try: send(feed(audio),timeout=33,metadata=(('authorization','Bearer '+token),))
                   except grpc.RpcError as e: print(e.code())
           PY
           adb logcat -c
@@ -185,7 +252,7 @@ jobs:
           timeout 400 /tmp/venv/bin/python -u /tmp/inject.py
           adb logcat -d -s flutter >/tmp/results
           grep -q 'LIVE finished' /tmp/results
-          if ! grep -qi 'cabbage' /tmp/results || ! grep -q 'کمیسیون' /tmp/results; then
+          if [ "$(grep -Ec 'LIVE result ... [^ ]' /tmp/results)" != 4 ]; then
             adb shell am force-stop $pkg
             adb logcat -c
             adb shell am start -W -n $pkg/.MainActivity
@@ -194,3 +261,10 @@ jobs:
             adb logcat -d -s flutter >/tmp/results
           fi
           test "$(grep -Ec 'LIVE result ... [^ ]' /tmp/results)" = 4
+          grep -q '۱۴۰۲' /tmp/results
+          grep -q '۲۵۰٬۰۰۰' /tmp/results
+          grep -q 'Python 3.13' /tmp/results
+          grep -q 'LIVE result fa0 .*کمیسیون' /tmp/results
+          grep -qi 'LIVE result en0 .*changes color' /tmp/results
+          grep -q 'LIVE result fa1 .*ناپایدار' /tmp/results
+          grep -qi 'LIVE result en1 .*feathers' /tmp/results
