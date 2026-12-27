@@ -76,12 +76,17 @@ jobs:
         run: |
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           image='system-images;android-36;google_apis;x86_64'
           sdkmanager platform-tools emulator "$image"
           pkg=org.eu.mumulhl.ciyue
           for p in 5554 5556; do
             echo no | avdmanager create avd -n "bt$p" -k "$image"
+            ls -la "$ANDROID_AVD_HOME"
+            emulator -list-avds
             emulator @bt$p -port $p -no-window -no-audio -no-snapshot -gpu swiftshader_indirect -no-boot-anim -memory 2048 > /tmp/emu$p 2>&1 &
             export ANDROID_SERIAL=emulator-$p
             timeout 180 adb wait-for-device || { tail /tmp/emu$p; exit 1; }
@@ -206,6 +211,9 @@ jobs:
           espeak-ng -v en-us -s 145 -w sample.wav 'Hello, this is an English conversation. I am learning English today.'
           sox sample.wav -r 16000 -c 1 -b 16 -e signed-integer speech.raw pad 0.4 1.6
           sox sample.wav loop.wav pad 0.4 1.6 repeat 50
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           sdkmanager platform-tools emulator 'system-images;android-35;google_apis;x86_64'
           echo no | avdmanager create avd -n convo -k 'system-images;android-35;google_apis;x86_64'
@@ -217,8 +225,8 @@ jobs:
           pactl set-default-source voice.monitor
           export QEMU_AUDIO_DRV=pa
           "$ANDROID_HOME/emulator/emulator" @convo -no-window -no-snapshot -gpu swiftshader_indirect -no-boot-anim -memory 4096  > /tmp/emu.log 2>&1 &
-          trap 'tail -30 /tmp/emu.log; adb logcat -d | grep -E "PROBE|FATAL|UnsatisfiedLink|AndroidRuntime|onnxruntime" | tail -60 || true' EXIT
-          timeout 180 adb wait-for-device
+          trap 'tail -30 /tmp/emu.log; timeout 8 adb logcat -d | grep -E "PROBE|FATAL|UnsatisfiedLink|AndroidRuntime|onnxruntime" | tail -60 || true' EXIT
+          timeout 120 adb wait-for-device
           timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 3; done'
           adb shell input keyevent 82
           adb install -g build/app/outputs/flutter-apk/app-common-debug.apk
@@ -226,7 +234,7 @@ jobs:
           adb shell pm grant $pkg android.permission.RECORD_AUDIO
           adb shell pm grant $pkg android.permission.BLUETOOTH_CONNECT
           adb shell svc bluetooth enable
-          adb shell dumpsys bluetooth_manager | head -20
+          adb shell dumpsys bluetooth_manager | head -20 || true
           adb shell run-as $pkg mkdir -p cache
           for f in encoder.int8.onnx decoder.int8.onnx tokens.txt; do
             adb shell -T "run-as $pkg sh -c 'cat > cache/$f'" < /tmp/sherpa-onnx-whisper-tiny/tiny-$f
