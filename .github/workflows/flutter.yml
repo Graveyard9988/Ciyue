@@ -1,26 +1,84 @@
-name: ASR and OCR device measurements
+name: Ciyue speech and OCR
 on:
   push:
     branches: [ci/sherpa204-ocr-asr-4745aed]
 permissions:
   contents: read
-  actions: read
 jobs:
-  reference:
+  build:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: 989
+            commit: f66d2bdd0f34a93ada5052bbe32fc5405cada52a
+          - pr: 992
+            commit: f3ed16a01a2d8f3f122b00f41913b355cfa61e98
     steps:
       - uses: actions/checkout@v7
         with:
-          repository: iw4p/ketab-ocr
-          ref: dcd782eb873f4da5d0ffaf6700aff4fd0a51631b
+          ref: ${{ matrix.commit }}
+          submodules: recursive
           persist-credentials: false
-      - run: |
-          python3 -m venv /tmp/ref
-          /tmp/ref/bin/pip install -q numpy opencv-python-headless pillow onnxruntime huggingface_hub
-          curl -fsSL --retry 3 https://huggingface.co/iw4p/ketab-ocr/resolve/main/models/v10.onnx -o /tmp/v10.onnx
-          sha256sum /tmp/v10.onnx
-          PYTHONPATH=src /tmp/ref/bin/python - <<'PY'
-          from ketab_ocr import KetabOCR
-          engine=KetabOCR('/tmp/v10.onnx')
-          for i in range(1,4): print('LIVE Ketab',engine.read('assets/example_%s.png'%i,split=False))
-          PY
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.3
+          cache: true
+      - name: Attach test driver to normal Ciyue startup
+        run: |
+          cat >lib/probe.dart <<'DART'
+          import 'dart:io';
+          import 'dart:convert';
+          import 'dart:async';
+          import 'package:flutter/material.dart';
+          import 'core/app_router.dart' show navigatorKey;
+          import 'ui/pages/translate/conversation_page.dart';
+          import 'services/image_ocr.dart';
+          Future<void> probe() async {
+            final root=Directory.systemTemp.path;
+            try {
+              final conf=File('$root/../app_flutter/screen_ocr_models');
+              await conf.parent.create(recursive:true);
+              await conf.writeAsString(jsonEncode([{'directory':'$root/ocr','scripts':['persian']}]));
+              for(final file in ['page','side','blank','mixed']){
+                final r=await ImageOcr.recognize('$root/$file.png',rotation:file=='side'?90:0);
+                print('LIVE OCR '+jsonEncode([file,r.text,r.tokens.map((t)=>[t.text,t.left,t.top]).toList()]));
+              }
+              final key=GlobalKey();
+              for(int i=0;i<60&&navigatorKey.currentState==null;i++)await Future.delayed(const Duration(seconds:1));
+              navigatorKey.currentState!.push(MaterialPageRoute<void>(builder:(_)=>ConversationPage(key:key)));
+              await Future.delayed(const Duration(seconds:5));
+              final dynamic state=key.currentState!;
+              print('LIVE defaults ${state.persian} ${state.whisper} ${state.modelRoot}');
+              if(!state.persian || state.whisper.toString()!='SpeechModel.small')throw StateError('missing defaults');
+              for(final id in ['fa0','en0','fa1','en1']){
+                final lang=id.substring(0,2);
+                state.fields[lang].clear();
+                print('LIVE begin $id');
+                await state.start(lang);
+                print('LIVE result $id ${state.fields[lang].text}');
+                await Future.delayed(const Duration(seconds:3));
+              }
+              print('LIVE finished');
+            }catch(e,s){print('LIVE ERROR $e $s');}
+          }
+          DART
+          sed -i '1iimport "probe.dart" as diagnostics;' lib/main.dart
+          sed -i '0,/WidgetsFlutterBinding.ensureInitialized();/s//&\n  unawaited(Future<void>.delayed(const Duration(seconds: 12), diagnostics.probe));/' lib/main.dart
+          flutter pub get
+          flutter build apk --debug --flavor common --target-platform android-x64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-${{ matrix.pr }}
+          path: build/app/outputs/flutter-apk/app-common-debug.apk
+          retention-days: 2
+      - name: Test OCR ordering and tokenization
+        run: |
+          cd android
+          ./gradlew :app:testCommonDebugUnitTest --tests '*OcrTextScriptTest' --tests '*OcrTokenizerTest'
