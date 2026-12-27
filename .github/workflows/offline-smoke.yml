@@ -141,8 +141,13 @@ jobs:
              print('APK_START_$version');
              await tap(find.byKey(const ValueKey('voice-apk')));
              await delay(3500);
-             await until(()=>WidgetsBinding.instance.lifecycleState==AppLifecycleState.resumed,'apk $version',115);
+             await until((){
+               final buttons=find.byKey(const ValueKey('voice-apk')).evaluate();
+               return buttons.isNotEmpty && (buttons.first.widget as TextButton).onPressed!=null && WidgetsBinding.instance.lifecycleState==AppLifecycleState.resumed;
+             },'apk $version',160);
              await delay(4000);
+             await tap(inside(TTSEngines,find.byIcon(Icons.refresh)));
+             await until(()=>find.text('fa_IR-gyro-medium').evaluate().isNotEmpty,'list voices',30);
              print('APK_END_$version');
            }
            await install(35);
