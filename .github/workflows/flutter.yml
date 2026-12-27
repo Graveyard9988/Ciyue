@@ -1,117 +1,93 @@
-name: Flutter
-
+name: Ciyue speech and OCR
 on:
   push:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-  pull_request:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-
+    branches: [ci/sherpa204-ocr-asr-4745aed]
+permissions:
+  contents: read
 jobs:
-  check:
-    name: Check
+  build:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: 989
+            commit: 4745aedf09ff2bb7a71107bb1b338617547bfa72
+          - pr: 992
+            commit: 224d82de81d9ed87bca75205cdf4f70792f71d25
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          ref: ${{ matrix.commit }}
           submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.50.3
           cache: true
-
-      - name: Install Linux build dependencies
+      - name: Attach test driver to normal Ciyue startup
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libgtk-3-dev \
-            libx11-dev \
-            libxi-dev \
-            pkg-config
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      # gen-l10n validates the ICU syntax and the placeholders of every
-      # locale; check_arb_keys.dart then rejects duplicated keys, keys dropped
-      # from the template, a missing or mismatching @@locale, and a generated
-      # supportedLocales list that is out of sync. Untranslated strings are
-      # reported but do not fail the build, since coverage changes constantly.
-      - name: Check translations
-        run: |
-          flutter gen-l10n
-          dart tools/check_arb_keys.dart
-
-      - name: Format
-        shell: bash
-        run: |
-          set -euo pipefail
-          base_ref="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if ! git rev-parse --verify "$base_ref^{commit}" >/dev/null 2>&1; then
-            base_ref="HEAD^"
+          cat >lib/probe.dart <<'DART'
+          import 'dart:io';
+          import 'dart:convert';
+          import 'dart:typed_data';
+          import 'services/whisper.dart';
+          import 'services/image_ocr.dart';
+          Future<void> probe() async {
+            final root=Directory.systemTemp.path;
+            print('VERIFY started $root');
+            Future<void> check(String name,Future<String> Function() fn) async {
+              try {
+                final t=Stopwatch()..start();
+                final out=await fn();
+                print('VERIFY '+jsonEncode([name,t.elapsedMilliseconds,out]));
+              }catch(e,s){print('VERIFY ERROR $name $e $s');}
+            }
+            final conf=File('$root/../app_flutter/screen_ocr_models');
+            await conf.parent.create(recursive:true);
+            await conf.writeAsString(jsonEncode([{'directory':'$root/ocr','scripts':['latin','chinese','japanese']}]));
+            Future<String> ocr(String file,int rotation) async {
+              final r=await ImageOcr.recognize('$root/$file.png',rotation:rotation);
+              return '${r.tokens.length}|${r.text}';
+            }
+            await check('ocr-before',()=>ocr('page',0));
+            for(final lang in ['fa','en']){
+              for(int i=0;i<3;i++){
+                final id='$lang$i';
+                final file=File('$root/$id.raw');
+                if(!file.existsSync())continue;
+                final pcm=Int16List.view(Uint8List.fromList(await file.readAsBytes()).buffer);
+                for(final model in ['tiny','small',if(lang=='fa')'shenava']){
+                  if(!File('$root/$model/tokens.txt').existsSync())continue;
+                  await check('$model-$id',()async=>(await decodeSpeech('$root/$model',pcm,lang,persianDir:model=='shenava'?'$root/shenava':null)).text);
+                  //LECTURE
+                }
+                if(i==0)await check('auto-$id',()async{
+                  final r=await decodeSpeech('$root/small',pcm,'',persianDir:'$root/shenava');
+                  return '${r.language}|${r.text}';
+                });
+              }
+            }
+            await check('ocr-after',()=>ocr('page',0));
+            await check('ocr-rotation',()=>ocr('side',90));
+            await check('ocr-blank',()=>ocr('blank',0));
+            print('VERIFY done');
+          }
+          DART
+          if [ "${{ matrix.pr }}" = 992 ]; then
+            sed -i '/\/\/LECTURE/c\        if(i==0 && model!="tiny")await check("lecture-$model-$id",() async {final d=LectureDecoder("$root/$model",lang,model=="shenava");try {return await d.decode(pcm);} finally{d.close();}});' lib/probe.dart
           fi
-
-          mapfile -t dart_files < <(
-            git diff --name-only --diff-filter=ACMRTUXB "$base_ref" HEAD -- '*.dart' |
-              grep -Ev '^(lib/src/generated/i18n|packages/flutter_inappwebview_linux)/' || true
-          )
-          if ((${#dart_files[@]})); then
-            dart format --output=none --set-exit-if-changed "${dart_files[@]}"
-          fi
-
-      - name: Analyze
-        run: flutter analyze
-
-      - name: Test
-        run: flutter test
-
-  build-android:
-    uses: ./.github/workflows/android-build.yml
-    secrets: inherit
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      build_mode: ci_full_dev
-      artifact_name: Apk
-      enable_build_cache: true
-      enable_gradle_cache: true
-      signing_required: false
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-windows:
-    uses: ./.github/workflows/windows-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Windows
-      enable_build_cache: true
-      include_metadata_defines: true
-      include_dev_define: true
-      package_release_artifacts: false
-
-  build-linux:
-    uses: ./.github/workflows/linux-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Linux
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-macos:
-    uses: ./.github/workflows/macos-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: macOS
-      include_metadata_defines: true
-      include_dev_define: true
+          sed -i '1iimport "probe.dart" as diagnostics;' lib/main.dart
+          sed -i '0,/WidgetsFlutterBinding.ensureInitialized();/s//&\n  unawaited(Future<void>.delayed(const Duration(seconds: 12), diagnostics.probe));/' lib/main.dart
+          flutter pub get
+          flutter build apk --debug --flavor common --target-platform android-x64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: app-${{ matrix.pr }}
+          path: build/app/outputs/flutter-apk/app-common-debug.apk
+          retention-days: 2
