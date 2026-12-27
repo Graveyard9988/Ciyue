@@ -161,8 +161,11 @@ jobs:
                if(mode=='short')await input(find.byType(TTSSpeechControls),'سلام، امروز هوا خوب است. این یک آزمایش صدای فارسی است.');
                final sliders=inside(TTSSpeechControls,find.byType(Slider));
                for(int n=0;n<2;n++){
+                 for(int retry=0;retry<12 && sliders.evaluate().length<2;retry++){
+                   await driver.drag(find.byType(ListView).first,const Offset(0,-230));await delay();
+                 }
                  final f=sliders.at(n);
-                 await Scrollable.ensureVisible(f.evaluate().first,alignment:0.45);await delay(350);
+                 
                  final slider=f.evaluate().first.widget as Slider;
                  final value=n==0?(mode=='fast'?0.65:0.5):(mode=='high'?1.3:1.0);
                  slider.onChanged!(value);slider.onChangeEnd!(value);
@@ -171,6 +174,9 @@ jobs:
                final key='${tag}_$mode';
                print('UI_CONFIG $key ${settings.ttsSpeechRate} ${settings.ttsPitch} ${passage.length}');
                print('UI_BEGIN_$key');await delay(1800);
+               for(int retry=0;retry<12 && sliders.evaluate().length<2;retry++){
+                 await driver.drag(find.byType(ListView).first,const Offset(0,-230));await delay();
+               }
                await tap(inside(TTSSpeechControls,find.byIcon(Icons.play_arrow)));
                await delay(mode=="short"?12000:42000);print('UI_END_$key');await delay(1800);
              }
