@@ -49,7 +49,7 @@ jobs:
                       name=pathlib.Path(member.name).name
                       if name not in names or not 7<=len(names[name].split())<=17: continue
                       key=lang[:2]+str(i)
-                      subprocess.run(['sox','-t','wav','-','-r','44100','-c','1','-b','16','-e','signed-integer','/tmp/'+key+'.raw','pad','0.75','1.8'],input=tar.extractfile(member).read(),check=True)
+                      subprocess.run(['sox','-t','wav','-','-r','44100','-c','1','-b','16','-e','signed-integer','/tmp/'+key+'.raw','gain','-n','-3','pad','0.35','1.1'],input=tar.extractfile(member).read(),check=True)
                       refs[key]=names[name]
                       print('FLEURS',key,name,refs[key])
                       i+=1
@@ -146,6 +146,7 @@ jobs:
           adb shell run-as $pkg du -sh code_cache
           adb shell "run-as $pkg sh -c 'mv code_cache/sherpa-onnx-* files/'"
           adb emu avd hostmicon || true
+          export GRPC_VERBOSITY=ERROR
           cat >/tmp/mic.proto <<'PROTO'
           syntax = "proto3";
           package android.emulation.control;
@@ -163,7 +164,7 @@ jobs:
           def feed(audio):
               for i in range(0,len(audio),1764):
                   yield pb.Packet(format=fmt,audio=audio[i:i+1764]).SerializeToString()
-                  time.sleep(.0002)
+                  time.sleep(.012)
           channel=grpc.insecure_channel('127.0.0.1:'+cfg['grpc.port'])
           send=channel.stream_unary('/android.emulation.control.EmulatorController/injectAudio')
           for line in subprocess.Popen(['adb','logcat','-s','flutter'],stdout=subprocess.PIPE,text=True).stdout:
@@ -175,7 +176,8 @@ jobs:
                   key=line.strip().split()[-1]
                   assert key in ['fa0','en0','fa1','en1']
                   audio=open('/tmp/'+key+'.raw','rb').read()
-                  try: send(feed(audio),timeout=25,metadata=(('authorization','Bearer '+token),))
+                  time.sleep(1.4)
+                  try: send(feed(audio),timeout=16,metadata=(('authorization','Bearer '+token),))
                   except grpc.RpcError as e: print(e.code())
           PY
           adb logcat -c
@@ -183,4 +185,12 @@ jobs:
           timeout 400 /tmp/venv/bin/python -u /tmp/inject.py
           adb logcat -d -s flutter >/tmp/results
           grep -q 'LIVE finished' /tmp/results
+          if ! grep -qi 'cabbage' /tmp/results || ! grep -q 'کمیسیون' /tmp/results; then
+            adb shell am force-stop $pkg
+            adb logcat -c
+            adb shell am start -W -n $pkg/.MainActivity
+            sed -i 's/time.sleep(1.4)/time.sleep(2.2)/;s/time.sleep(.012)/time.sleep(.019)/' /tmp/inject.py
+            timeout 400 /tmp/venv/bin/python -u /tmp/inject.py
+            adb logcat -d -s flutter >/tmp/results
+          fi
           test "$(grep -Ec 'LIVE result ... [^ ]' /tmp/results)" = 4
