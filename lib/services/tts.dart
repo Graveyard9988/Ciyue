@@ -39,7 +39,13 @@ double get playbackSpeechRate => playbackSpeechRateFor(
 
 String persianSpeechText(String text) {
   final normalized = text.replaceAll("ي", "ی").replaceAll("ك", "ک");
-  return normalized.replaceAllMapped(
+  // Piper may drop the final /k/ in connected speech. Reinforce it only
+  // before another word, without inserting punctuation into the utterance.
+  final separated = normalized.replaceAllMapped(
+    RegExp(r"(^|[\s\p{P}])یک(?=\s+\p{L})", unicode: true),
+    (m) => "${m[1]}یِکْک",
+  );
+  return separated.replaceAllMapped(
     RegExp(r"(^|[\s\p{P}])(یک|است)(?=$|[\s\p{P}])", unicode: true),
     (m) => "${m[1]}${m[2] == "یک" ? "یِکْ" : "اَست"}",
   );

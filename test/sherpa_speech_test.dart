@@ -14,7 +14,8 @@ void main() {
   test("Persian speech preserves compounds and existing vowel marks", () {
     const text = "يك کتاب است. یکشنبه، استاد، یِک، keyboard";
     final spoken = persianSpeechText(text);
-    expect(spoken, "یِکْ کتاب اَست. یکشنبه، استاد، یِک، keyboard");
+    expect(spoken, "یِکْک کتاب اَست. یکشنبه، استاد، یِک، keyboard");
+    expect(persianSpeechText("این یک آزمایش"), "این یِکْک آزمایش");
     expect(persianSpeechText(spoken), spoken);
   });
 
@@ -57,7 +58,7 @@ void main() {
 
   test("Persian normalization applies only to SherpaTTS on Android", () {
     const text = "يك کتاب است";
-    const spoken = "یِکْ کتاب اَست";
+    const spoken = "یِکْک کتاب اَست";
     for (final language in ["fa", "fa-IR", "fa_IR", "fas", "FA"]) {
       expect(
         playbackTextFor(
