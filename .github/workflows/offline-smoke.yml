@@ -11,6 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: c7a17978c78cbf682bd755426699b59426a5fd32
           fetch-depth: 0
           submodules: recursive
       - name: Exercise audio settings in the PR checkout
@@ -150,7 +151,8 @@ jobs:
       - run: |
           flutter pub get
           sudo apt-get update && sudo apt-get install -y libgtk-3-dev libx11-dev libxi-dev pkg-config
-          flutter test test/sherpa_speech_test.dart
+          dart format --output=show test/companion_install_test.dart
+          flutter test test/sherpa_speech_test.dart test/companion_install_test.dart
           flutter build apk --debug --flavor common --target-platform android-x64
       - name: Enable KVM
         run: |
