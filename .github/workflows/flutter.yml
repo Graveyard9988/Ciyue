@@ -1,96 +1,140 @@
-name: Ciyue speech and OCR
+name: ASR and OCR device measurements
 on:
   push:
     branches: [ci/sherpa204-ocr-asr-4745aed]
 permissions:
   contents: read
+  actions: read
 jobs:
-  build:
+  device:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 48
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - pr: 989
-            commit: 175ca2d2dc95c45fbfef4986efdb0ec40135b1fe
-          - pr: 992
-            commit: 20eb594cab4f5de46ce41d8df23b119ca32c31b5
+        pr: [989, 992]
+    env:
+      PR: ${{ matrix.pr }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ matrix.commit }}
-          submodules: recursive
           persist-credentials: false
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 21
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: 3.50.3
-          cache: true
-      - name: Attach test driver to normal Ciyue startup
+      - name: Prepare FLEURS recordings and PP-OCRv6
         run: |
-          cat >lib/probe.dart <<'DART'
-          import 'dart:io';
-          import 'dart:convert';
-          import 'dart:typed_data';
-          import 'services/whisper.dart';
-          import 'services/image_ocr.dart';
-          Future<void> probe() async {
-            final root=Directory.systemTemp.path;
-            print('VERIFY started $root');
-            Future<void> check(String name,Future<String> Function() fn) async {
-              try {
-                final t=Stopwatch()..start();
-                final out=await fn();
-                print('VERIFY '+jsonEncode([name,t.elapsedMilliseconds,out]));
-              }catch(e,s){print('VERIFY ERROR $name $e $s');}
-            }
-            final conf=File('$root/../app_flutter/screen_ocr_models');
-            await conf.parent.create(recursive:true);
-            await conf.writeAsString(jsonEncode([{'directory':'$root/ocr','scripts':['latin','chinese','japanese']}]));
-            Future<String> ocr(String file,int rotation) async {
-              final r=await ImageOcr.recognize('$root/$file.png',rotation:rotation);
-              return '${r.tokens.length}|${r.text}';
-            }
-            await check('ocr-before',()=>ocr('page',0));
-            for(final lang in ['fa','en']){
-              for(int i=0;i<3;i++){
-                final id='$lang$i';
-                final file=File('$root/$id.raw');
-                if(!file.existsSync())continue;
-                final pcm=Int16List.view(Uint8List.fromList(await file.readAsBytes()).buffer);
-                for(final model in ['tiny','small',if(lang=='fa')'shenava']){
-                  if(!File('$root/$model/tokens.txt').existsSync())continue;
-                  await check('$model-$id',()async=>(await decodeSpeech('$root/$model',pcm,lang,persianDir:model=='shenava'?'$root/shenava':null)).text);
-                  //LECTURE
-                }
-                if(i==0)await check('auto-$id',()async{
-                  final r=await decodeSpeech('$root/small',pcm,'',persianDir:'$root/shenava');
-                  return '${r.language}|${r.text}';
-                });
-              }
-            }
-            await check('ocr-after',()=>ocr('page',0));
-            await check('ocr-rotation',()=>ocr('side',90));
-            await check('ocr-blank',()=>ocr('blank',0));
-            print('VERIFY done');
-          }
-          DART
-          if [ "${{ matrix.pr }}" = 992 ]; then
-            sed -i '/\/\/LECTURE/c\        if(i==0 && model!="tiny")await check("lecture-$model-$id",() async {final d=LectureDecoder("$root/$model",lang,model=="shenava");try {return await d.decode(pcm);} finally{d.close();}});' lib/probe.dart
-          fi
-          sed -i '1iimport "probe.dart" as diagnostics;' lib/main.dart
-          sed -i '0,/WidgetsFlutterBinding.ensureInitialized();/s//&\n  unawaited(Future<void>.delayed(const Duration(seconds: 12), diagnostics.probe));/' lib/main.dart
-          flutter pub get
-          flutter build apk --debug --flavor common --target-platform android-x64
-          cd android
-          ./gradlew :app:assembleCommonDebugAndroidTest
-          cp app/../..//build/app/outputs/apk/androidTest/common/debug/*.apk ../build/app/outputs/flutter-apk/instrument.apk
-      - uses: actions/upload-artifact@v7
+          sudo apt-get update -qq
+          sudo apt-get install -y libpulse0 sox fonts-dejavu-core
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install -q Pillow PyYAML
+          mkdir -p input/ocr
+          cd input
+          get() { curl -fsSL --retry 4 --retry-all-errors "$1" -o "$2"; }
+          for lang in fa_ir en_us; do
+            url=https://huggingface.co/datasets/google/fleurs/resolve/main/data/$lang
+            get "$url/test.tsv" /tmp/$lang.tsv
+            get "$url/audio/test.tar.gz" /tmp/$lang.tar.gz
+          done
+          get https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_det_onnx/resolve/main/inference.onnx ocr/det.onnx
+          get https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/main/inference.onnx ocr/rec.onnx
+          get https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/main/inference.yml /tmp/rec.yml
+          /tmp/venv/bin/python - <<'PY'
+          import tarfile,pathlib,subprocess,json,yaml
+          from PIL import Image,ImageDraw,ImageFont
+          refs={}
+          for lang in ['fa_ir','en_us']:
+              names={r[1]:r[3] for r in (line.split('\t') for line in open('/tmp/'+lang+'.tsv')) if len(r)>3}
+              i=0
+              with tarfile.open('/tmp/'+lang+'.tar.gz','r|gz') as tar:
+                  for member in tar:
+                      name=pathlib.Path(member.name).name
+                      if name not in names or not 7<=len(names[name].split())<=17: continue
+                      key=lang[:2]+str(i)
+                      subprocess.run(['sox','-t','wav','-','-r','16000','-c','1','-b','16','-e','signed-integer',key+'.raw'],input=tar.extractfile(member).read(),check=True)
+                      refs[key]=names[name]
+                      print('FLEURS',key,name,refs[key])
+                      i+=1
+                      if i==3:break
+              assert i==3
+          json.dump(refs,open('/tmp/ref.json','w'))
+          chars=yaml.safe_load(open('/tmp/rec.yml'))['PostProcess']['character_dict']
+          open('ocr/keys.txt','w').write('\n'.join(map(str,chars))+'\n \n')
+          im=Image.new('RGB',(960,330),'white')
+          im.save('blank.png')
+          draw=ImageDraw.Draw(im)
+          font=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',52)
+          draw.text((50,54),'English dictionary',font=font,fill='black')
+          draw.text((50,175),'Learning languages 2026',font=font,fill='black')
+          im.save('page.png')
+          im.rotate(90,expand=True).save('side.png')
+          PY
+      - name: Verify speech archives
+        run: |
+          cd input
+          for model in tiny small shenava; do
+            dir=sherpa-onnx-whisper-$model
+            if [ "$model" = shenava ]; then dir=sherpa-onnx-nemo-ctc-fa-shenava-koochik-v1.0-non-streaming-int8-2026-06-26; fi
+            curl -fsSL --retry 3 "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$dir.tar.bz2" -o /tmp/model.tbz
+            sum=$(sha256sum /tmp/model.tbz | cut -d' ' -f1)
+            grep -F "$sum" ../lib/services/whisper.dart
+            tar xjf /tmp/model.tbz -C /tmp
+            mkdir "$model"
+            if [ "$model" = shenava ]; then
+              mv /tmp/$dir/{model.int8.onnx,tokens.txt} "$model/"
+            else
+              for f in encoder.int8.onnx decoder.int8.onnx tokens.txt; do mv /tmp/$dir/$model-$f "$model/$f"; done
+            fi
+            rm -rf "/tmp/$dir" /tmp/model.tbz
+          done
+          du -sh *
+      - name: Wait for instrumented app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in {1..100}; do
+            if gh api repos/$GITHUB_REPOSITORY/actions/runs/52130988209/artifacts --jq '.artifacts[].name' | grep -Fxq app-$PR; then exit 0; fi
+            sleep 12
+          done
+          exit 1
+      - uses: actions/download-artifact@v8
         with:
+          github-token: ${{ github.token }}
+          run-id: 52130988209
           name: app-${{ matrix.pr }}
-          path: build/app/outputs/flutter-apk/*.apk
-          retention-days: 2
+          path: apk
+      - name: Boot Android 12 and exercise native services
+        run: |
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          export ANDROID_AVD_HOME=$HOME/.android/avd
+          mkdir -p "$ANDROID_AVD_HOME"
+          image='system-images;android-31;google_apis;x86_64'
+          sdkmanager platform-tools emulator "$image"
+          echo no | avdmanager create avd -n asr -k "$image"
+          echo 'disk.dataPartition.size=6G' >> "$ANDROID_AVD_HOME/asr.avd/config.ini"
+          emulator @asr -no-window -no-snapshot -gpu swiftshader_indirect -no-audio -no-boot-anim -memory 4096 >/tmp/emu 2>&1 &
+          trap 'tail /tmp/emu; timeout 10 adb logcat -d | grep -Ei "VERIFY |FATAL EXCEPTION|Fatal signal|onnxruntime|UnsatisfiedLinkError|E/flutter|E flutter" | tail -70 || true' EXIT
+          timeout 180 adb wait-for-device
+          timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
+          adb shell input keyevent 82
+          adb shell svc power stayon true
+          unzip -p apk/app-common-debug.apk lib/x86_64/libsherpa-onnx-c-api.so > /tmp/speech.so
+          readelf --dyn-syms -W /tmp/speech.so | grep 'OrtGetApiBase@VERS_1.28.0'
+          adb install -g apk/app-common-debug.apk
+          pkg=org.eu.mumulhl.ciyue
+          adb shell run-as $pkg mkdir -p code_cache
+          tar -C input -cf - . | adb shell -T "run-as $pkg sh -c 'cd code_cache && tar xf -'"
+          adb shell run-as $pkg du -sh code_cache
+          adb logcat -c
+          adb shell am start -W -n $pkg/.MainActivity
+          for i in {1..200}; do
+            adb logcat -d -s flutter >/tmp/results
+            if grep -q 'VERIFY done' /tmp/results; then break; fi
+            if ! adb shell pidof $pkg >/dev/null; then break; fi
+            sleep 3
+          done
+          grep 'VERIFY ' /tmp/results
+          grep -q 'VERIFY done' /tmp/results
+          if grep -q 'VERIFY ERROR' /tmp/results; then exit 1; fi
+          adb install -t apk/instrument.apk
+          adb shell am instrument -w -e class org.eu.mumulhl.ciyue.SpeechOcrRuntimeTest org.eu.mumulhl.ciyue.test/androidx.test.runner.AndroidJUnitRunner | tee /tmp/test
+          grep 'OK (1 test)' /tmp/test
