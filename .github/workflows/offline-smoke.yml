@@ -422,9 +422,18 @@ jobs:
             adb shell getprop ro.product.cpu.abilist
             adb shell wm size 1440x3000
             adb shell wm density 300
-            adb push first.apk /sdcard/Download/first.apk
-            adb push sherpa.apk /sdcard/Download/second.apk
-            for f in first second; do adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/$f.apk; done
+            for pair in first:first sherpa:second; do
+              src=${pair%:*}
+              dest=${pair#*:}
+              uri=$(adb shell content insert --uri content://media/external/downloads --bind _display_name:s:$dest.apk --bind mime_type:s:application/vnd.android.package-archive --bind relative_path:s:Download/ | tr -d '\r' | grep -o 'content://[^ ]*' || true)
+              if [[ ! $uri =~ /[0-9]+$ ]]; then
+                id=$(adb shell content query --uri content://media/external/downloads --projection _id:_display_name | grep "$dest.apk" | head -1 | sed -E 's/.*_id=([0-9]+).*/\1/')
+                uri=content://media/external/downloads/$id
+              fi
+              echo "$uri"
+              adb shell content write --uri "$uri" < "$src.apk"
+              adb shell content query --uri "$uri" --projection _display_name:_size
+            done
             timeout 90 adb install build/app/outputs/flutter-apk/app-common-debug.apk
             adb shell appops set org.eu.mumulhl.ciyue REQUEST_INSTALL_PACKAGES allow
             adb shell pm clear org.eu.mumulhl.ciyue
