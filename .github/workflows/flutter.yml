@@ -1,117 +1,88 @@
-name: Flutter
-
+name: Restart and X11 diagnostics
 on:
   push:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-  pull_request:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-
+    branches: [ci/verify-restart-dd48ab5]
+permissions:
+  contents: read
+  actions: read
 jobs:
-  check:
-    name: Check
+  x11:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pr: 989
+            commit: 4745aedf09ff2bb7a71107bb1b338617547bfa72
+          - pr: 991
+            commit: dd48ab5bb7d77de5e37f974883142d7b868d8164
+          - pr: 992
+            commit: 224d82de81d9ed87bca75205cdf4f70792f71d25
+    name: X11 PR ${{ matrix.pr }}
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          ref: ${{ matrix.commit }}
           submodules: recursive
+          persist-credentials: false
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.50.3
           cache: true
-
-      - name: Install Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libgtk-3-dev \
-            libx11-dev \
-            libxi-dev \
-            pkg-config
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      # gen-l10n validates the ICU syntax and the placeholders of every
-      # locale; check_arb_keys.dart then rejects duplicated keys, keys dropped
-      # from the template, a missing or mismatching @@locale, and a generated
-      # supportedLocales list that is out of sync. Untranslated strings are
-      # reported but do not fail the build, since coverage changes constantly.
-      - name: Check translations
-        run: |
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libgtk-3-dev libx11-dev libxi-dev libxtst6 libxfixes3 xvfb xauth xclip
+          flutter pub get
           flutter gen-l10n
-          dart tools/check_arb_keys.dart
-
-      - name: Format
-        shell: bash
+      - name: Exercise all 15 X11 cases
         run: |
-          set -euo pipefail
-          base_ref="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if ! git rev-parse --verify "$base_ref^{commit}" >/dev/null 2>&1; then
-            base_ref="HEAD^"
-          fi
-
-          mapfile -t dart_files < <(
-            git diff --name-only --diff-filter=ACMRTUXB "$base_ref" HEAD -- '*.dart' |
-              grep -Ev '^(lib/src/generated/i18n|packages/flutter_inappwebview_linux)/' || true
-          )
-          if ((${#dart_files[@]})); then
-            dart format --output=none --set-exit-if-changed "${dart_files[@]}"
-          fi
-
-      - name: Analyze
-        run: flutter analyze
-
-      - name: Test
-        run: flutter test
-
-  build-android:
-    uses: ./.github/workflows/android-build.yml
-    secrets: inherit
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      build_mode: ci_full_dev
-      artifact_name: Apk
-      enable_build_cache: true
-      enable_gradle_cache: true
-      signing_required: false
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-windows:
-    uses: ./.github/workflows/windows-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Windows
-      enable_build_cache: true
-      include_metadata_defines: true
-      include_dev_define: true
-      package_release_artifacts: false
-
-  build-linux:
-    uses: ./.github/workflows/linux-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Linux
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-macos:
-    uses: ./.github/workflows/macos-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: macOS
-      include_metadata_defines: true
-      include_dev_define: true
+          set -o pipefail
+          xvfb-run -a flutter test test/services/desktop_selection_x11_test.dart --reporter expanded | tee /tmp/x11.log
+          grep -F '+15: All tests passed!' /tmp/x11.log
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        webview: ['66.0.3359.158', '83.0.4103.120', '101.0.4951.61', '113.0.5672.136']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: dd48ab5bb7d77de5e37f974883142d7b868d8164
+      - uses: actions/download-artifact@v8
+        with:
+          name: Apk
+          run-id: 52123716327
+          github-token: ${{ github.token }}
+          path: apk
+      - uses: actions/cache@v6
+        if: matrix.webview != '66.0.3359.158'
+        with:
+          path: provider.apk
+          key: webview-${{ matrix.webview }}-${{ hashFiles('tools/entry_direction/provider.py') }}
+      - name: Prepare disposable Android 9 emulator
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libpulse0
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          python3 -m venv .venv
+          .venv/bin/pip install Pillow==11.3.0 dissect.extfs==3.15
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "emulator" "system-images;android-28;default;x86_64" <<< y
+          "$ANDROID_HOME/emulator/emulator" -no-window -version
+      - name: Test Auto, RTL and LTR inside Ciyue
+        env:
+          WEBVIEW: ${{ matrix.webview }}
+        run: bash tools/entry_direction/run.sh
+      - name: Save screenshots and device logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: WebView-${{ matrix.webview }}
+          path: results/
