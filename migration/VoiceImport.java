@@ -26,7 +26,20 @@ public final class VoiceImport extends Instrumentation {
         try {
             File root = getTargetContext().getExternalFilesDir(null);
             File data = getTargetContext().getDataDir();
-            File stage = new File(root, ".voice-import");
+            File stage = new File(getTargetContext().getCacheDir(), "voice-import");
+            if (!stage.mkdir()) throw new IOException("Existing import");
+            try (java.net.Socket socket = new java.net.Socket("127.0.0.1", Integer.parseInt(args.getString("port")))) {
+                socket.setSoTimeout(60000);
+                socket.getOutputStream().write((args.getString("nonce")+"\n").getBytes("UTF-8"));
+                java.util.zip.ZipInputStream input = new java.util.zip.ZipInputStream(new BufferedInputStream(socket.getInputStream()));
+                java.util.zip.ZipEntry entry;
+                while ((entry = input.getNextEntry()) != null) {
+                    File file = new File(stage,entry.getName());
+                    if (!file.getCanonicalPath().startsWith(stage.getCanonicalPath()+"/") || entry.isDirectory()) throw new IOException("Unsafe path");
+                    file.getParentFile().mkdirs();
+                    Files.copy(input,file.toPath());
+                }
+            }
             File manifest = new File(stage,"manifest.json");
             if (args == null || !hash(manifest).equals(args.getString("digest"))) throw new IOException("Manifest mismatch");
             JSONObject entries = new JSONObject(new String(Files.readAllBytes(manifest.toPath()), "UTF-8"));
@@ -35,11 +48,12 @@ public final class VoiceImport extends Instrumentation {
                 String path = it.next();
                 boolean model = path.startsWith("external/");
                 if (!model && !path.matches("databases/Languages[.]db(-wal|-shm|-journal)?|shared_prefs/[a-zA-Z0-9_.-]+[.]xml")) throw new IOException("Invalid path");
-                File from = model ? new File(root,path.substring(9)) : new File(stage,path);
-                if (!from.getCanonicalPath().startsWith(root.getCanonicalPath()+"/") ||
+                File from = new File(stage,path);
+                if (!from.getCanonicalPath().startsWith(stage.getCanonicalPath()+"/") ||
                     !hash(from).equals(entries.getString(path))) throw new IOException("Data mismatch: "+path);
-                if (!model) {
-                    File to = new File(data,path);
+                {
+                    File to = model ? new File(root,path.substring(9)) : new File(data,path);
+                    if (model && !to.getCanonicalPath().startsWith(root.getCanonicalPath()+"/")) throw new IOException("Bad model path");
                     if (to.exists()) throw new IOException("Target already initialized");
                     copies.put(from,to);
                 }
@@ -58,6 +72,8 @@ public final class VoiceImport extends Instrumentation {
                 for (File f : created) f.delete();
                 throw e;
             }
+            for (File f : copies.keySet()) f.delete();
+            manifest.delete();
             result.putString("migration","VERIFIED_"+entries.length());
             finish(-1,result);
         } catch (Exception failure) {

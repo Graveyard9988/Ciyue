@@ -43,17 +43,28 @@ def main():
     manifest.write_text(json.dumps(files,sort_keys=True),encoding="utf8")
     print("Verified backup:",len(files),"files;",rows,flush=True)
     adb("install",str(apk))
-    dest=root+NEW+"/files"
-    stage=dest+"/.voice-import"
-    shell("mkdir","-p",stage)
-    try:
-        adb("push",str(backup/"external")+"/.",dest+"/")
-        for name in ["databases","shared_prefs","manifest.json"]:adb("push",str(backup/name),stage+"/")
-        result=shell("am","instrument","-w","-e","digest",digest(manifest),NEW+"/com.k2fsa.sherpa.onnx.tts.engine.VoiceImport")
-        if "migration=VERIFIED_"+str(len(files)) not in result:sys.exit(result)
-        print(result)
-    finally:
-        shell("rm","-rf",stage)
+    import secrets,socket,threading,zipfile
+    nonce=secrets.token_hex(32)
+    with socket.socket() as server:
+        server.bind(("127.0.0.1",0))
+        server.listen()
+        server.settimeout(90)
+        port=adb("reverse","tcp:0","tcp:"+str(server.getsockname()[1])).decode().strip()
+        if not port.isdigit():sys.exit("ADB reverse unavailable")
+        def send():
+            with server.accept()[0] as client:
+                client.settimeout(90)
+                if not secrets.compare_digest(client.makefile("rb").readline(66), (nonce+"\n").encode()):return
+                with client.makefile("wb") as output, zipfile.ZipFile(output,"w") as z:
+                    for name in [*files,"manifest.json"]:z.write(backup/name,name)
+        worker=threading.Thread(target=send,daemon=True)
+        worker.start()
+        try:
+            result=shell("am","instrument","-w","-e","digest",digest(manifest),"-e","nonce",nonce,"-e","port",port,NEW+"/com.k2fsa.sherpa.onnx.tts.engine.VoiceImport")
+            if "migration=VERIFIED_"+str(len(files)) not in result:sys.exit(result)
+            print(result)
+        finally:
+            adb("reverse","--remove","tcp:"+port)
     shell("am","force-stop",NEW)
     print("Select SherpaTTS (Stable) in Ciyue. The preview and backup are intact.")
 if __name__=="__main__":main()

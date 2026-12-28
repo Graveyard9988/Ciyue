@@ -150,13 +150,13 @@ jobs:
              await until(()=> (find.byKey(const ValueKey('voice-apk')).evaluate().first.widget as TextButton).onPressed!=null,'ready $name',100);
              await delay(1500);
              print('VOICE_RETURN $name');
+           }
            print('MIGRATE_NOW');
            for(int i=0;i<150;i++){
              if((await flutterTts.getEngines as List).contains('org.woheller69.ttsengine.ciyue.stable'))break;
              await delay(2000);
            }
            await delay(22000);
-           }
            await tap(inside(TTSEngines,find.byIcon(Icons.refresh)));
            await tap(inside(TTSEngines,find.byType(AppDropdown<String>)));
            await tap(find.text('SherpaTTS (Stable)').last);
@@ -222,6 +222,7 @@ jobs:
            if 'MIGRATE_NOW' in log and 'migration' not in seen:
             seen.add('migration')
             sp.run(['python3','migration/migrate.py','stable.apk','backup'],check=True)
+            assert 'fas' in sp.check_output(['python3','-c',"import sqlite3;print(sqlite3.connect('backup/databases/Languages.db').execute('select Language from Languages').fetchall())"]).decode()
             adb('shell','svc','wifi','disable')
             adb('shell','svc','data','disable')
             print('MIGRATION_COMPLETE',flush=True)
