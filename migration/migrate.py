@@ -26,7 +26,7 @@ def main():
         for name in shell("run-as",OLD,"ls","-1",folder).splitlines():
             if re.fullmatch(pattern,name):
                 path=folder+"/"+name
-                (backup/path).write_bytes(adb("exec-out","run-as",OLD,"cat",path))
+                (backup/path).write_bytes(adb("shell","-T","run-as",OLD,"cat",path))
     db=backup/"databases/Languages.db"
     if not db.is_file():sys.exit("No voice database found")
     with sqlite3.connect(db.as_uri()+"?mode=ro" if db.is_absolute() else db.resolve().as_uri()+"?mode=ro",uri=True) as conn:
@@ -37,7 +37,7 @@ def main():
     root="/sdcard/Android/data/"
     adb("pull",root+OLD+"/files",str(backup/"external"))
     for lang,country,*settings in rows:
-        if not (backup/"external"/(lang+country)/"model.onnx").is_file():sys.exit("Missing model")
+        if not (backup/"external"/(lang+country)/"model.onnx").is_file() or not (backup/"external"/(lang+country)/"model.onnx").stat().st_size:sys.exit("Missing model")
     files={p.relative_to(backup).as_posix():digest(p) for p in backup.rglob("*") if p.is_file()}
     manifest=backup/"manifest.json"
     manifest.write_text(json.dumps(files,sort_keys=True),encoding="utf8")
