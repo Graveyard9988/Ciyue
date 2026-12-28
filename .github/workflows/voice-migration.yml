@@ -1,0 +1,398 @@
+name: Voice migration verification
+on:
+  push:
+    branches: [ci/voice-migration-994]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  emulator:
+    timeout-minutes: 90
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          submodules: recursive
+      - name: Merge the current upstream main and the three feature branches
+        run: |
+          git config user.name "CI"
+          git config user.email "ci@localhost"
+          echo ZGlmZiAtLWdpdCBhL2FuZHJvaWQvYXBwL3NyYy9tYWluL2tvdGxpbi9vcmcvZXUvbXVtdWxobC9jaXl1ZS9NYWluQWN0aXZpdHkua3QgYi9hbmRyb2lkL2FwcC9zcmMvbWFpbi9rb3RsaW4vb3JnL2V1L211bXVsaGwvY2l5dWUvTWFpbkFjdGl2aXR5Lmt0CmluZGV4IGNlOTBkODQuLjJlNzc3ZWQgMTAwNjQ0Ci0tLSBhL2FuZHJvaWQvYXBwL3NyYy9tYWluL2tvdGxpbi9vcmcvZXUvbXVtdWxobC9jaXl1ZS9NYWluQWN0aXZpdHkua3QKKysrIGIvYW5kcm9pZC9hcHAvc3JjL21haW4va290bGluL29yZy9ldS9tdW11bGhsL2NpeXVlL01haW5BY3Rpdml0eS5rdApAQCAtNTYyLDggKzU2Miw5IEBAIGNsYXNzIE1haW5BY3Rpdml0eSA6IEZsdXR0ZXJBY3Rpdml0eSgpIHsKICAgICAgICAgICAgICAgICAgICAgfS5vbkZhaWx1cmUgeyBmaW5pc2hWb2ljZShmYWxzZSkgfQogICAgICAgICAgICAgICAgICAgICByZXR1cm5Ac2V0TWV0aG9kQ2FsbEhhbmRsZXIKICAgICAgICAgICAgICAgICB9Ci0gICAgICAgICAgICAgICAgdmFsIHJlcGxhY2luZyA9IGNhbGwubWV0aG9kID09ICJyZXBsYWNlIgotICAgICAgICAgICAgICAgIGlmICghcmVwbGFjaW5nICYmIGNhbGwubWV0aG9kICE9ICJpbnN0YWxsIikgeworICAgICAgICAgICAgICAgIHZhbCBzdGFibGUgPSBjYWxsLm1ldGhvZCA9PSAiaW5zdGFsbFN0YWJsZSIgfHwgY2FsbC5tZXRob2QgPT0gInJlcGxhY2VTdGFibGUiCisgICAgICAgICAgICAgICAgdmFsIHJlcGxhY2luZyA9IGNhbGwubWV0aG9kID09ICJyZXBsYWNlIiB8fCBjYWxsLm1ldGhvZCA9PSAicmVwbGFjZVN0YWJsZSIKKyAgICAgICAgICAgICAgICBpZiAoIXN0YWJsZSAmJiAhcmVwbGFjaW5nICYmIGNhbGwubWV0aG9kICE9ICJpbnN0YWxsIikgewogICAgICAgICAgICAgICAgICAgICByZXN1bHQubm90SW1wbGVtZW50ZWQoKQogICAgICAgICAgICAgICAgICAgICByZXR1cm5Ac2V0TWV0aG9kQ2FsbEhhbmRsZXIKICAgICAgICAgICAgICAgICB9CkBAIC01NzgsNyArNTc5LDcgQEAgY2xhc3MgTWFpbkFjdGl2aXR5IDogRmx1dHRlckFjdGl2aXR5KCkgewogICAgICAgICAgICAgICAgICAgICByZXR1cm5Ac2V0TWV0aG9kQ2FsbEhhbmRsZXIKICAgICAgICAgICAgICAgICB9CiAgICAgICAgICAgICAgICAgdmFsIHJlcXVlc3QgPSBJbnRlbnQoKS5zZXRDbGFzc05hbWUoCi0gICAgICAgICAgICAgICAgICAgICJvcmcud29oZWxsZXI2OS50dHNlbmdpbmUuY2l5dWUiLAorICAgICAgICAgICAgICAgICAgICBpZiAoc3RhYmxlKSAiJHZvaWNlUGFja2FnZS5zdGFibGUiIGVsc2Ugdm9pY2VQYWNrYWdlLAogICAgICAgICAgICAgICAgICAgICAiY29tLmsyZnNhLnNoZXJwYS5vbm54LnR0cy5lbmdpbmUuTWFuYWdlTGFuZ3VhZ2VzQWN0aXZpdHkiCiAgICAgICAgICAgICAgICAgKS5wdXRFeHRyYSgiY2l5dWUubW9kZWwiLCBtb2RlbCkKICAgICAgICAgICAgICAgICBpZiAocmVwbGFjaW5nKSByZXF1ZXN0LnB1dEV4dHJhKCJjaXl1ZS5wcmV2aW91cyIsIHByZXZpb3VzKQpkaWZmIC0tZ2l0IGEvbGliL3NlcnZpY2VzL2FuZHJvaWRfc3BlZWNoLmRhcnQgYi9saWIvc2VydmljZXMvYW5kcm9pZF9zcGVlY2guZGFydAppbmRleCAwNGM2NWJmLi4wYTYwZWY3IDEwMDY0NAotLS0gYS9saWIvc2VydmljZXMvYW5kcm9pZF9zcGVlY2guZGFydAorKysgYi9saWIvc2VydmljZXMvYW5kcm9pZF9zcGVlY2guZGFydApAQCAtMiw2ICsyLDEwIEBAIGNvbnN0IHNoZXJwYVBhY2thZ2UgPSAib3JnLndvaGVsbGVyNjkudHRzZW5naW5lIjsKIAogY29uc3QgY29tcGFuaW9uUGFja2FnZSA9ICJvcmcud29oZWxsZXI2OS50dHNlbmdpbmUuY2l5dWUiOwogCitjb25zdCBzdGFibGVDb21wYW5pb24gPSAib3JnLndvaGVsbGVyNjkudHRzZW5naW5lLmNpeXVlLnN0YWJsZSI7CisKK2Jvb2wgaXNDb21wYW5pb24oU3RyaW5nPyBpZCkgPT4gaWQgPT0gY29tcGFuaW9uUGFja2FnZSB8fCBpZCA9PSBzdGFibGVDb21wYW5pb247CisKIExpc3Q8U3RyaW5nPiBlbmdpbmVOYW1lcyhJdGVyYWJsZTxkeW5hbWljPiBlbmdpbmVzKSA9PiBlbmdpbmVzCiAgICAgLndoZXJlVHlwZTxTdHJpbmc+KCkKICAgICAud2hlcmUoKGlkKSA9PiBpZC50cmltKCkuaXNOb3RFbXB0eSkKQEAgLTEyLDYgKzE2LDcgQEAgU3RyaW5nPyBzZWxlY3RlZEVuZ2luZShMaXN0PFN0cmluZz4gaW5zdGFsbGVkLCBTdHJpbmc/IHNhdmVkKSA9PgogICAgIGluc3RhbGxlZC5jb250YWlucyhzYXZlZCkgPyBzYXZlZCA6IG51bGw7CiAKIFN0cmluZyBlbmdpbmVMYWJlbChTdHJpbmcgbmFtZSkgeworICBpZiAobmFtZSA9PSBzdGFibGVDb21wYW5pb24pIHJldHVybiAiU2hlcnBhVFRTIChTdGFibGUpIjsKICAgaWYgKG5hbWUgPT0gY29tcGFuaW9uUGFja2FnZSkgcmV0dXJuICJTaGVycGFUVFMgKENpeXVlKSI7CiAgIGlmIChuYW1lID09IHNoZXJwYVBhY2thZ2UpIHJldHVybiAiU2hlcnBhVFRTIjsKICAgcmV0dXJuIG5hbWUKZGlmZiAtLWdpdCBhL2xpYi9zZXJ2aWNlcy90dHMuZGFydCBiL2xpYi9zZXJ2aWNlcy90dHMuZGFydAppbmRleCAxMjk2ZjQ0Li43MTIzZWI1IDEwMDY0NAotLS0gYS9saWIvc2VydmljZXMvdHRzLmRhcnQKKysrIGIvbGliL3NlcnZpY2VzL3R0cy5kYXJ0CkBAIC0xNCw3ICsxNCw3IEBAIGltcG9ydCAicGFja2FnZTpmbHV0dGVyL3NlcnZpY2VzLmRhcnQiIHNob3cgTWV0aG9kQ2hhbm5lbDsKIGltcG9ydCAicGFja2FnZTpmbHV0dGVyX3R0cy9mbHV0dGVyX3R0cy5kYXJ0IjsKIAogYm9vbCB1c2VTaGVycGFQbGF5YmFjayhib29sIGlzQW5kcm9pZCwgU3RyaW5nPyBlbmdpbmUpID0+Ci0gICAgaXNBbmRyb2lkICYmIChlbmdpbmUgPT0gc2hlcnBhUGFja2FnZSB8fCBlbmdpbmUgPT0gY29tcGFuaW9uUGFja2FnZSk7CisgICAgaXNBbmRyb2lkICYmIChlbmdpbmUgPT0gc2hlcnBhUGFja2FnZSB8fCBpc0NvbXBhbmlvbihlbmdpbmUpKTsKIAogLy8vIFNoZXJwYSByZXNhbXBsZXMgcGl0Y2ggYWZ0ZXIgc3ludGhlc2lzLiBJdHMgZ2VuZXJhdGlvbiBzcGVlZCBpcyBub25saW5lYXIsCiAvLy8gc28gdGhlIGJ1aWx0LWluIGNvbXBlbnNhdGlvbiBsZWF2ZXMgYSByZXNpZHVhbCB0ZW1wbyBjaGFuZ2Ugb24gUGlwZXIuCkBAIC0xMzUsNyArMTM1LDcgQEAgRnV0dXJlPGR5bmFtaWM+IHNwZWFrV2l0aFZvaWNlKAogICBib29sIEZ1bmN0aW9uKCk/IGlzQ2FuY2VsbGVkLAogfSkgYXN5bmMgewogICBpZiAoaXNDYW5jZWxsZWQ/LmNhbGwoKSA9PSB0cnVlKSByZXR1cm4gMDsKLSAgaWYgKCFQbGF0Zm9ybS5pc0FuZHJvaWQgfHwgc2V0dGluZ3MudHRzRW5naW5lICE9IGNvbXBhbmlvblBhY2thZ2UpIHsKKyAgaWYgKCFQbGF0Zm9ybS5pc0FuZHJvaWQgfHwgIWlzQ29tcGFuaW9uKHNldHRpbmdzLnR0c0VuZ2luZSkpIHsKICAgICByZXR1cm4gZmx1dHRlclR0cy5zcGVhayhwbGF5YmFja1RleHQodGV4dCkpOwogICB9CiAgIGZpbmFsIGxhbmd1YWdlID0gY29tcGFuaW9uUGxheWJhY2tMYW5ndWFnZSgKZGlmZiAtLWdpdCBhL2xpYi91aS9wYWdlcy9zZXR0aW5ncy9hdWRpby5kYXJ0IGIvbGliL3VpL3BhZ2VzL3NldHRpbmdzL2F1ZGlvLmRhcnQKaW5kZXggYzhhZTQzZi4uZmIxZDc4YSAxMDA2NDQKLS0tIGEvbGliL3VpL3BhZ2VzL3NldHRpbmdzL2F1ZGlvLmRhcnQKKysrIGIvbGliL3VpL3BhZ2VzL3NldHRpbmdzL2F1ZGlvLmRhcnQKQEAgLTY3MSw3ICs2NzEsNyBAQCBjbGFzcyBfRW5naW5lc1N0YXRlIGV4dGVuZHMgQ29uc3VtZXJTdGF0ZTxUVFNFbmdpbmVzPgogICAgICAgICAgIGF3YWl0IGNoYW5uZWwuaW52b2tlTWV0aG9kPGJvb2w+KCJzdXBwb3J0ZWQiKSA9PSB0cnVlOwogICAgICAgaWYgKCFtb3VudGVkIHx8IHJldmlzaW9uICE9IHJlcXVlc3QpIHJldHVybjsKICAgICAgIGZpbmFsIHNlbGVjdGVkID0gc2V0dGluZ3MudHRzRW5naW5lOwotICAgICAgaWYgKCFidXN5ICYmIHNlbGVjdGVkID09IGNvbXBhbmlvblBhY2thZ2UgJiYgZW5naW5lcy5jb250YWlucyhzZWxlY3RlZCkpIHsKKyAgICAgIGlmICghYnVzeSAmJiBpc0NvbXBhbmlvbihzZWxlY3RlZCkgJiYgZW5naW5lcy5jb250YWlucyhzZWxlY3RlZCkpIHsKICAgICAgICAgZmluYWwgbGFuZ3VhZ2VzID0gYXdhaXQgZmx1dHRlclR0cy5nZXRMYW5ndWFnZXMgYXMgTGlzdDsKICAgICAgICAgaWYgKCFtb3VudGVkIHx8IHJldmlzaW9uICE9IHJlcXVlc3QpIHJldHVybjsKICAgICAgICAgaWYgKGJ1c3kgfHwgc2V0dGluZ3MudHRzRW5naW5lICE9IHNlbGVjdGVkKSByZXR1cm47CkBAIC02ODksNiArNjg5LDcgQEAgY2xhc3MgX0VuZ2luZXNTdGF0ZSBleHRlbmRzIENvbnN1bWVyU3RhdGU8VFRTRW5naW5lcz4KICAgICAgICAgaWYgKCFhdXRvQ2hlY2tlZCAmJgogICAgICAgICAgICAgc3VwcG9ydGVkICYmCiAgICAgICAgICAgICBhdXRvVm9pY2UgJiYKKyAgICAgICAgICAgIHNldHRpbmdzLnR0c0VuZ2luZSAhPSBzdGFibGVDb21wYW5pb24gJiYKICAgICAgICAgICAgIGVuZ2luZXMuY29udGFpbnMoY29tcGFuaW9uUGFja2FnZSkgJiYKICAgICAgICAgICAgICFidXN5ICYmCiAgICAgICAgICAgICAhaW5zdGFsbGluZykgewpAQCAtNzM4LDcgKzczOSwxMiBAQCBjbGFzcyBfRW5naW5lc1N0YXRlIGV4dGVuZHMgQ29uc3VtZXJTdGF0ZTxUVFNFbmdpbmVzPgogICAgIH0pOwogICAgIGNvbnN0IGNoYW5uZWwgPSBNZXRob2RDaGFubmVsKCJjaXl1ZS92b2ljZUluc3RhbGwiKTsKICAgICB0cnkgewotICAgICAgdmFyIHN0YXR1cyA9IGF3YWl0IGNoYW5uZWwuaW52b2tlTWV0aG9kPFN0cmluZz4oImluc3RhbGwiLCBtb2RlbCk7CisgICAgICBmaW5hbCBzdGFibGUgPSBzZXR0aW5ncy50dHNFbmdpbmUgPT0gc3RhYmxlQ29tcGFuaW9uIHx8CisgICAgICAgICAgIXR0c0VuZ2luZXMuY29udGFpbnMoY29tcGFuaW9uUGFja2FnZSk7CisgICAgICB2YXIgc3RhdHVzID0gYXdhaXQgY2hhbm5lbC5pbnZva2VNZXRob2Q8U3RyaW5nPigKKyAgICAgICAgc3RhYmxlID8gImluc3RhbGxTdGFibGUiIDogImluc3RhbGwiLAorICAgICAgICBtb2RlbCwKKyAgICAgICk7CiAgICAgICBpZiAoIW1vdW50ZWQpIHJldHVybjsKICAgICAgIGlmIChzdGF0dXMgPT0gInVuc3VwcG9ydGVkIikgewogICAgICAgICBmaW5hbCBtZXNzYWdlID0gQXBwTG9jYWxpemF0aW9ucy5vZihjb250ZXh0KSEudm9pY2VVcGRhdGVSZXF1aXJlZDsKQEAgLTc2OCw3ICs3NzQsNyBAQCBjbGFzcyBfRW5naW5lc1N0YXRlIGV4dGVuZHMgQ29uc3VtZXJTdGF0ZTxUVFNFbmdpbmVzPgogICAgICAgICAgICksCiAgICAgICAgICk7CiAgICAgICAgIGlmICghbW91bnRlZCB8fCBjb25maXJtZWQgIT0gdHJ1ZSkgcmV0dXJuOwotICAgICAgICBzdGF0dXMgPSBhd2FpdCBjaGFubmVsLmludm9rZU1ldGhvZDxTdHJpbmc+KCJyZXBsYWNlIiwgeworICAgICAgICBzdGF0dXMgPSBhd2FpdCBjaGFubmVsLmludm9rZU1ldGhvZDxTdHJpbmc+KHN0YWJsZSA/ICJyZXBsYWNlU3RhYmxlIiA6ICJyZXBsYWNlIiwgewogICAgICAgICAgICJtb2RlbCI6IG1vZGVsLAogICAgICAgICAgICJwcmV2aW91cyI6IHByZXZpb3VzLAogICAgICAgICB9KTsKQEAgLTc3OCw3ICs3ODQsNyBAQCBjbGFzcyBfRW5naW5lc1N0YXRlIGV4dGVuZHMgQ29uc3VtZXJTdGF0ZTxUVFNFbmdpbmVzPgogICAgICAgICBhd2FpdCByZWZyZXNoKCk7CiAgICAgICAgIGlmIChtb3VudGVkICYmIHNldHRpbmdzLnR0c0VuZ2luZSA9PSBudWxsKSB7CiAgICAgICAgICAgaW5zdGFsbGluZyA9IGZhbHNlOwotICAgICAgICAgIGF3YWl0IGNob29zZShjb21wYW5pb25QYWNrYWdlKTsKKyAgICAgICAgICBhd2FpdCBjaG9vc2Uoc3RhYmxlID8gc3RhYmxlQ29tcGFuaW9uIDogY29tcGFuaW9uUGFja2FnZSk7CiAgICAgICAgIH0KICAgICAgIH0gZWxzZSBpZiAoc3RhdHVzICE9ICJjYW5jZWxsZWQiKSB7CiAgICAgICAgIHNldFN0YXRlKCgpID0+IGZhaWxlZCA9IHRydWUpOwpAQCAtODU2LDcgKzg2Miw3IEBAIGNsYXNzIF9FbmdpbmVzU3RhdGUgZXh0ZW5kcyBDb25zdW1lclN0YXRlPFRUU0VuZ2luZXM+CiAgICAgICAgICAgICBsYWJlbDogVGV4dChsLmNvbXBhbmlvbkFwayksCiAgICAgICAgICAgKSwKICAgICAgICAgXSwKLSAgICAgICAgaWYgKGVuZ2luZXMuY29udGFpbnMoY29tcGFuaW9uUGFja2FnZSkpCisgICAgICAgIGlmIChlbmdpbmVzLmFueShpc0NvbXBhbmlvbikpCiAgICAgICAgICAgV3JhcCgKICAgICAgICAgICAgIGNoaWxkcmVuOiBbCiAgICAgICAgICAgICAgIGZvciAoZmluYWwgKG1vZGVsLCBsYWJlbCkgaW4gWwpkaWZmIC0tZ2l0IGEvdGVzdC9zaGVycGFfc3BlZWNoX3Rlc3QuZGFydCBiL3Rlc3Qvc2hlcnBhX3NwZWVjaF90ZXN0LmRhcnQKaW5kZXggMWY3OGE0Yi4uOWJjYTQyMiAxMDA2NDQKLS0tIGEvdGVzdC9zaGVycGFfc3BlZWNoX3Rlc3QuZGFydAorKysgYi90ZXN0L3NoZXJwYV9zcGVlY2hfdGVzdC5kYXJ0CkBAIC0zLDYgKzMsMTMgQEAgaW1wb3J0ICJwYWNrYWdlOmNpeXVlL3NlcnZpY2VzL3R0cy5kYXJ0IjsKIGltcG9ydCAicGFja2FnZTpmbHV0dGVyX3Rlc3QvZmx1dHRlcl90ZXN0LmRhcnQiOwogCiB2b2lkIG1haW4oKSB7CisgIHRlc3QoInN0YWJsZSBhbmQgcHJldmlldyB2b2ljZXMga2VlcCB0aGUgc2FtZSBwbGF5YmFjayBjb250cm9scyIsICgpIHsKKyAgICBleHBlY3QoaXNDb21wYW5pb24oc3RhYmxlQ29tcGFuaW9uKSwgaXNUcnVlKTsKKyAgICBleHBlY3QodXNlU2hlcnBhUGxheWJhY2sodHJ1ZSwgc3RhYmxlQ29tcGFuaW9uKSwgaXNUcnVlKTsKKyAgICBleHBlY3QoZW5naW5lTGFiZWwoc3RhYmxlQ29tcGFuaW9uKSwgIlNoZXJwYVRUUyAoU3RhYmxlKSIpOworICAgIGV4cGVjdChpc0NvbXBhbmlvbihudWxsKSwgaXNGYWxzZSk7CisgIH0pOworCiAgIHRlc3QoImNvbXBhbmlvbiBzZWxlY3RzIGEgdm9pY2Ugd2l0aG91dCBjaGFuZ2luZyBhbWJpZ3VvdXMgaW5wdXQiLCAoKSB7CiAgICAgZXhwZWN0KGNvbXBhbmlvbkxhbmd1YWdlKCLYp9uM2YYg24zaqSDZhdiq2YYg2YHYp9ix2LPbjCDYp9iz2Kog27HbsiIpLCAiZmEiKTsKICAgICBleHBlY3QoY29tcGFuaW9uTGFuZ3VhZ2UoIkVuZ2xpc2ggdGV4dCDbsduyIiksICJlbiIpOwo= | base64 -d | git apply -
+          cp lib/main.dart /tmp/main.dart
+          cat > lib/ui_probe.dart <<'END_FILE'
+          import 'package:ciyue/ui/core/word_display/webview_widgets.dart';
+          import 'package:ciyue/ui/core/word_display/entry_translation.dart';
+          import 'dart:io';
+          import 'dart:async';
+          import 'package:material_ui/material_ui.dart';
+          import 'package:flutter_test/flutter_test.dart' show find, Finder, LiveWidgetController;
+          import 'package:ciyue/ui/pages/translate/translate_page.dart';
+          import 'package:ciyue/ui/pages/translate/offline_page.dart';
+          import 'package:ciyue/services/offline_translator.dart';
+          import 'package:ciyue/services/bergamot/pack_panel.dart';
+          import 'package:ciyue/ui/core/language_picker.dart';
+          import 'package:ciyue/ui/core/word_display/stardict_native_view.dart';
+          import 'package:ciyue/ui/core/word_display/native_entry_translation.dart';
+          import 'package:ciyue/ui/pages/settings/audio.dart';
+          import 'package:ciyue/ui/core/app_dropdown.dart';
+          import 'package:ciyue/core/app_globals.dart';
+          import 'package:ciyue/repositories/settings.dart';
+          import 'package:dict_reader/dict_reader.dart';
+          Future<void> delay([int ms=800])=>Future.delayed(Duration(milliseconds:ms));
+          final driver=LiveWidgetController(WidgetsBinding.instance);
+          Finder inside(Type t,Finder child)=>find.descendant(of:find.byType(t),matching:child);
+          Future<void> until(bool Function() ok,String label,[int seconds=20])async{
+           for(var i=0;i<seconds*2;i++){if(ok())return;await delay(500);}
+           throw StateError("Timeout $label");
+          }
+          Future<void> tap(Finder f)async{
+           await until(()=>f.evaluate().isNotEmpty,"widget",10);
+           await Scrollable.ensureVisible(f.evaluate().first,alignment:0.45);
+           await delay(450);
+           await driver.tap(f.first);
+           await delay();
+          }
+          Future<void> input(Finder scope,String value)async{
+           final el=find.descendant(of:scope,matching:find.byType(EditableText));
+           await Scrollable.ensureVisible(el.evaluate().first,alignment:0.45);await delay(900);
+           final state=(el.evaluate().first as StatefulElement).state as EditableTextState;
+           state.updateEditingValue(TextEditingValue(text:value,selection:TextSelection.collapsed(offset:value.length)));
+           await delay(400);FocusManager.instance.primaryFocus?.unfocus();await delay();
+          }
+          Future<void> language(bool src,String name)async{
+           await tap(find.byWidgetPredicate((w)=>w is OfflineLanguage && w.source==src));
+           await input(find.byType(LanguagePicker),name);
+           await tap(find.descendant(of:inside(LanguagePicker,find.byType(ListTile)),matching:find.text(name)));
+           await until(()=>find.byType(LanguagePicker).evaluate().isEmpty,'dismiss $name');
+           await delay();
+          }
+          late NavigatorState nav;
+          Future<void> open(Widget w)async{
+           nav.popUntil((r)=>r.isFirst);await delay();
+           unawaited(nav.push(MaterialPageRoute<void>(builder:(_)=>w)));await delay(1600);
+          }
+          Future<void> translate()async{
+           await open(const AiTranslatePage());
+           await tap(find.byIcon(Icons.offline_bolt_outlined));
+           final panel=inside(PackPanel,find.textContaining("Local translation models"));
+           await tap(panel);
+           var n=0;
+           for(final pair in ['English → Persian','Persian → English']){
+             final row=find.ancestor(of:find.text(pair),matching:find.byType(ListTile)).first;
+             await tap(find.descendant(of:row,matching:find.byIcon(Icons.download)));
+             await until(()=>find.descendant(of:row,matching:find.byIcon(Icons.delete_outline)).evaluate().isNotEmpty,'download $pair',120);
+             print("UI_PACK ${++n} $pair");
+           }
+           await tap(panel); await delay(600);
+           await language(true,'English');await language(false,'Persian');
+           await input(find.byType(OfflinePage),'Hello, how are you?');
+           await tap(inside(OfflinePage,find.text('Translate')));
+           await until(()=>find.byType(SelectableText).evaluate().isNotEmpty,'translate',120);
+           final fa=(find.byType(SelectableText).evaluate().last.widget as SelectableText).data!;
+           if(!RegExp('[آ-ی]').hasMatch(fa))throw StateError(fa);
+           print("UI_FA $fa");await delay(2200);
+           await language(true,'Persian');await language(false,'English');
+           await input(find.byType(OfflinePage),fa);await tap(inside(OfflinePage,find.text('Translate')));
+           await until(()=>find.byType(SelectableText).evaluate().isNotEmpty,'reverse',120);
+           final en=(find.byType(SelectableText).evaluate().last.widget as SelectableText).data!;
+           if(!RegExp('[a-zA-Z]').hasMatch(en))throw StateError(en);
+           print("UI_TRANSLATE_PASS $en");await delay(2400);
+          }
+          Future<void> entry()async{
+           await open(Scaffold(appBar:AppBar(title:const Text('hello')),body:StardictEntryListView(entries:[StardictNativeEntry(headword:'hello',fields:[StarDictField('m', text:'Hello world.')])],resourceDirectory:Directory.systemTemp.path,dictId:1,isExpansion:false)));
+           await tap(find.text('Translate entry'));
+           await language(true,'English');await language(false,'Persian');
+           await tap(inside(NativeEntryTranslation,find.text('Translate')));
+           final out=inside(NativeEntryTranslation,find.byType(SelectableText));
+           await until(()=>out.evaluate().isNotEmpty,'dictionary',120);
+           final fa=(out.evaluate().first.widget as SelectableText).data!;
+           if(!RegExp('[آ-ی]').hasMatch(fa))throw StateError(fa);
+           print("UI_ENTRY_PASS $fa");await delay(2500);
+          }
+          Future<void> webEntry()async{
+           await open(const Scaffold(body:SafeArea(child:WebviewAndroid(word:"hello",dictId:1,isExpansion:false,content:'<html><body><a href="#word">Hello world.</a><span class="ipa">/hello/</span></body></html>'))));
+           await delay(3000);
+           final button=inside(WebviewAndroid,find.byIcon(Icons.translate));
+           await tap(button);
+           final dialog=find.byType(EntryTranslation);
+           final web=(dialog.evaluate().first.widget as EntryTranslation).controller;
+           await language(true,'English');await language(false,'Persian');
+           await tap(inside(EntryTranslation,find.text('Translate entry')));
+           await until(()=>dialog.evaluate().isEmpty,'annotation',65);
+           await delay();
+           final value=await web.evaluateJavascript(source:"document.querySelector('a').textContent");
+           final ipa=await web.evaluateJavascript(source:"document.querySelector('.ipa').textContent");
+           if(!RegExp('[آ-ی]').hasMatch(value.toString())||ipa!='/hello/') throw StateError('bad bilingual entry $value $ipa');
+           print('UI_WEB $value');await delay(2300);
+           await tap(button);await tap(find.text('Restore original'));await delay();
+           final original=await web.evaluateJavascript(source:"document.querySelector('a').textContent");
+           if(original!='Hello world.')throw StateError('restore $original');
+           print('UI_WEB_PASS $original');await delay(2000);
+          }
+          Future<void> audio()async{
+           for(int attempt=0;attempt<3;attempt++){
+             await open(const AudioSettingsPage());
+             await delay(2500);
+             if(find.byType(AudioSettingsPage).evaluate().isNotEmpty)break;
+             nav=(find.byType(Navigator).evaluate().first as StatefulElement).state as NavigatorState;
+           }
+           for(int i=0;i<10 && find.byType(TTSEngines).evaluate().isEmpty;i++){
+             await driver.drag(find.byType(ListView).first,const Offset(0,-360));await delay();
+           }
+           await tap(inside(TTSEngines,find.byIcon(Icons.refresh)));
+           for(final name in ['fa_IR-gyro-medium','en_US-ryan-medium']){
+             print('VOICE_REQUEST $name');
+             await tap(find.text(name.startsWith('fa')?'Download Persian voice (Gyro)':'Download English voice (Ryan)'));
+             await delay(2200);
+             await until(()=>WidgetsBinding.instance.lifecycleState==AppLifecycleState.resumed,'return $name',190);
+             await delay(1800);
+             await until(()=> (find.byKey(const ValueKey('voice-apk')).evaluate().first.widget as TextButton).onPressed!=null,'ready $name',100);
+             await delay(1500);
+             print('VOICE_RETURN $name');
+           print('MIGRATE_NOW');
+           for(int i=0;i<150;i++){
+             if((await flutterTts.getEngines as List).contains('org.woheller69.ttsengine.ciyue.stable'))break;
+             await delay(2000);
+           }
+           await delay(22000);
+           }
+           await tap(inside(TTSEngines,find.byIcon(Icons.refresh)));
+           await tap(inside(TTSEngines,find.byType(AppDropdown<String>)));
+           await tap(find.text('SherpaTTS (Stable)').last);
+           await until(()=>settings.ttsEngine=='org.woheller69.ttsengine.ciyue.stable','engine',45);
+           await delay(2500);
+           print("UI_ENGINE ${settings.ttsEngine} ${ttsLanguages.take(18)}");
+           for(final tag in ['en','fa']){
+             final passage=tag=='fa'?'این یک آزمایش صدای فارسی است. امروز صبح با دوستم به کتابخانه رفتم و چند صفحه از کتاب تازه را خواندم. پایان آزمایش فارسی.':'This is a test of the English voice. This morning I walked to the library with my friend and read several pages of a new book. End of the English test.';
+             await input(find.byType(TTSSpeechControls),passage);
+             for(final mode in ['base','low','mid','high',if(tag=='fa') 'short']){
+               if(mode=='short')await input(find.byType(TTSSpeechControls),'یک، دو، سه. این یک آزمایش است. یک کتاب روی میز است. من یک سیب دارم.');
+               final sliders=inside(TTSSpeechControls,find.byType(Slider));
+               for(int n=0;n<2;n++){
+                 for(int retry=0;retry<12 && sliders.evaluate().length<2;retry++){
+                   await driver.drag(find.byType(ListView).first,const Offset(0,-230));await delay();
+                 }
+                 final f=sliders.at(n);
+                 
+                 final slider=f.evaluate().first.widget as Slider;
+                 final value=n==0?0.5:(mode=='high'?1.3:mode=='low'?0.8:mode=='mid'?1.1:1.0);
+                 slider.onChanged!(value);slider.onChangeEnd!(value);
+                 await delay(650);
+               }
+               final key='${tag}_$mode';
+               print('UI_CONFIG $key ${settings.ttsSpeechRate} ${settings.ttsPitch} ${passage.length}');
+               print('UI_BEGIN_$key');await delay(1800);
+               for(int retry=0;retry<12 && sliders.evaluate().length<2;retry++){
+                 await driver.drag(find.byType(ListView).first,const Offset(0,-230));await delay();
+               }
+               await tap(inside(TTSSpeechControls,find.byIcon(Icons.play_arrow)));
+               await delay(23000);print('UI_END_$key');await delay(1800);
+             }
+           }
+          }
+          Future<void> runUi()async{
+           await delay(30000);
+           await until(()=>find.byType(Navigator).evaluate().isNotEmpty,'navigator',60);
+           nav=(find.byType(Navigator).evaluate().first as StatefulElement).state as NavigatorState;
+           for(final act in [audio]){
+             try{await act();}catch(e,st){
+               print('UI_FAIL $e $st');
+               print('UI_TEXT ${find.byType(Text).evaluate().map((e)=>(e.widget as Text).data).take(25).join("|")}');await delay(2400);
+             }
+           }
+           print('UI_DONE');
+          }
+          END_FILE
+          sed -i '1i import "ui_probe.dart" as probe;' lib/main.dart
+          sed -i '/^void main(List<String> args) async {/a\  probe.runUi();' lib/main.dart
+          cat > watch.py <<'END_FILE'
+          import time,subprocess as sp,os,math,array,wave
+          def adb(*args):
+           return sp.check_output(['adb',*args],timeout=25)
+          def snap(label):
+           try:open('results/'+label+'.png','wb').write(adb('exec-out','screencap','-p'))
+           except Exception as e:print(e)
+          adb('shell','input','keyevent','3')
+          adb('shell','cmd','media_session','volume','--stream','3','--set','13')
+          adb('shell','am','start','-n','org.eu.mumulhl.ciyue/org.eu.mumulhl.ciyue.MainActivity')
+          seen=set();rec=None;passed=[]
+          for i in range(1500):
+           log=adb('logcat','-d','-s','flutter').decode(errors='ignore')
+           if 'MIGRATE_NOW' in log and 'migration' not in seen:
+            seen.add('migration')
+            sp.run(['python3','migration/migrate.py','stable.apk','backup'],check=True)
+            adb('shell','svc','wifi','disable')
+            adb('shell','svc','data','disable')
+            print('MIGRATION_COMPLETE',flush=True)
+           for label in ['UI_ENGINE','UI_DONE','UI_FAIL']+['UI_'+k+'_'+t+'_'+m for t in ['en','fa'] for m in ['base','low','mid','high','short'] for k in ['BEGIN','END']]: 
+            if label in seen or label not in log:continue
+            print(label,flush=True);seen.add(label)
+            if 'BEGIN_' in label:
+             tag=label.split('_',2)[2]
+             capture=sp.Popen(['python3','capture.py','/tmp/grpc-'+tag+'.raw'])
+             sp.Popen(['bash','-c','sleep 4; pactl list short sink-inputs; adb shell dumpsys audio | grep -Ei "state:started|player piid|AudioPlaybackConfiguration" |tail -15'])
+             out=open('/tmp/'+tag+'.raw','wb')
+             rec=sp.Popen(['parec','-d','ci.monitor','--format=s16le','--rate=24000','--channels=1'],stdout=out)
+            if 'END_' in label and rec:
+             rec.terminate();rec.wait();out.close();rec=None
+             capture.terminate();capture.wait()
+             data=open('/tmp/'+tag+'.raw','rb').read()
+             gp='/tmp/grpc-'+tag+'.raw'
+             if os.path.exists(gp):
+              raw=open(gp,'rb').read()
+              print("grpc",tag,len(raw),max(array.array("h",raw),default=0))
+              if raw and any(raw):data=raw
+             a=array.array('h',data)
+             frames=[math.sqrt(sum(x*x for x in a[k:k+2400])/2400) for k in range(0,len(a),2400)]
+             print('AUDIO',tag,len(a),max(frames,default=0),sum(x>50 for x in frames),flush=True)
+             with wave.open('results/'+tag+'.wav','wb') as w:
+              w.setparams((1,2,24000,0,'NONE','NONE'));w.writeframes(data)
+             if sum(x>50 for x in frames)>=(25 if tag.endswith("short") else 43):passed.append(tag)
+            snap(label.replace(' ','-'))
+           if 'UI_DONE' in seen:break
+           time.sleep(.6)
+          print(log[-8000:])
+          print(adb('logcat','-d','-s','VoicePCM','TextToSpeech','TTS','AudioTrack','TtsService').decode(errors='ignore')[-1800:])
+          print(adb('logcat','-d','-s','VoicePCM').decode(errors='ignore'))
+          assert 'UI_DONE' in seen and 'UI_FAIL' not in seen and len(passed)==9
+          END_FILE
+          cat > capture.py <<'END_FILE'
+          import grpc,os,glob,sys
+          from google.protobuf.internal.decoder import _DecodeVarint
+          from google.protobuf.internal.encoder import _VarintBytes
+          paths=[os.path.expanduser('~/.android/avd/running/'),os.getenv("XDG_RUNTIME_DIR","/run/user/"+str(os.getuid()))+'/avd/running/',"/run/user/"+str(os.getuid())+'/avd/running/',"/tmp/android-"+os.getenv("USER","runner")+"/avd/running/"]
+          meta={}
+          for d in paths:
+           for p in glob.glob(d+'pid*.ini'):
+            for line in open(p):
+             k,_,v=line.partition('=');meta[k.strip()]=v.strip()
+          port=meta.get("grpc.port","8554")
+          auth=[("authorization","Bearer "+meta["grpc.token"])] if 'grpc.token' in meta else []
+          conn=grpc.insecure_channel("localhost:"+port)
+          stream=conn.unary_stream('/android.emulation.control.EmulatorController/streamAudio')
+          with open(sys.argv[1],'wb') as out:
+           try:
+            for pkt in stream(b'\x08'+_VarintBytes(24000)+b'\x18\x01',metadata=auth,timeout=55):
+             i=0
+             while i<len(pkt):
+              key,i=_DecodeVarint(pkt,i)
+              if key%8==0:_,i=_DecodeVarint(pkt,i)
+              elif key%8==2:
+               size,i=_DecodeVarint(pkt,i)
+               if key>>3==3:out.write(pkt[i:i+size]);out.flush()
+               i+=size
+              elif key%8==1:i+=8
+              elif key%8==5:i+=4
+              else:break
+           except grpc.RpcError as e: print('stream status',e.code())
+          END_FILE
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.3
+          cache: true
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52176996225
+          artifact-ids: 18003016174
+          merge-multiple: true
+      - run: |
+          bash migration/build.sh
+          export VOICE_STORE_PASSWORD=$(openssl rand -hex 20)
+          export VOICE_KEYSTORE="$RUNNER_TEMP/test.p12"
+          keytool -genkeypair -keystore "$VOICE_KEYSTORE" -alias voice -keyalg RSA -validity 90 -dname CN=TestOnly -storepass:env VOICE_STORE_PASSWORD
+          bash migration/sign.sh
+          rm "$VOICE_KEYSTORE"
+          rm -rf voice-source
+          test -s first.apk
+          flutter pub get
+          mkdir -p results
+          dart format lib/services/tts.dart lib/services/android_speech.dart lib/ui/pages/settings/audio.dart
+          dart format test/sherpa_speech_test.dart
+          cp lib/ui/pages/settings/audio.dart results/audio.txt
+          cp test/sherpa_speech_test.dart results/tests.txt
+          cp lib/services/tts.dart results/formatted.txt
+          sudo apt-get update && sudo apt-get install -y libgtk-3-dev libx11-dev libxi-dev pkg-config
+          flutter test test/sherpa_speech_test.dart test/companion_install_test.dart
+          flutter build apk --debug --flavor common --target-platform android-x64
+      - name: Export non-probe common build
+        run: |
+          cp build/app/outputs/flutter-apk/app-common-debug.apk /tmp/probe.apk
+          git restore lib
+          rm -f lib/ui_probe.dart
+          flutter build apk --debug --flavor common
+          cp build/app/outputs/flutter-apk/app-common-debug.apk Ciyue-common.apk
+          cp /tmp/probe.apk build/app/outputs/flutter-apk/app-common-debug.apk
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Ciyue-common
+          path: Ciyue-common.apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run Android 13 directly
+        run: |
+            export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+            set -x
+            df -h /
+            ls -l /dev/kvm
+            ls "$ANDROID_HOME/system-images" || true
+            timeout 240 sdkmanager "system-images;android-33;google_apis;x86_64"
+            export ANDROID_AVD_HOME="$HOME/.android/avd"
+            export ANDROID_USER_HOME="$HOME/.android"
+            export ANDROID_EMULATOR_HOME="$HOME/.android"
+            mkdir -p "$ANDROID_AVD_HOME"
+            echo no | timeout 60 avdmanager create avd -n ci -p "$ANDROID_AVD_HOME/ci.avd" -k "system-images;android-33;google_apis;x86_64" --force
+            ls -al "$ANDROID_AVD_HOME"
+            test -s "$ANDROID_AVD_HOME/ci.avd/config.ini"
+            printf 'avd.ini.encoding=UTF-8\npath=%s/ci.avd\ntarget=android-33\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/ci.ini"
+            emulator -list-avds | grep ci
+            sudo apt-get update -qq
+            sudo apt-get install -y pulseaudio pulseaudio-utils libasound2-plugins xvfb
+            python3 -m pip install grpcio protobuf
+            export DISPLAY=:99
+            Xvfb :99 -screen 0 1600x3200x24 >/tmp/x11.log 2>&1 &
+            printf 'pcm.!default { type pulse }\nctl.!default { type pulse }\n' > ~/.asoundrc
+            pulseaudio --start --exit-idle-time=-1
+            pactl load-module module-null-sink sink_name=ci
+            pactl set-default-sink ci
+            export PULSE_SINK=ci
+            mkdir -p results
+            timeout 20 adb start-server
+            nohup emulator -avd ci  -no-boot-anim -grpc-use-token -gpu swiftshader_indirect -no-snapshot -no-metrics -memory 3072 -cores 2 </dev/null > emulator.log 2>&1 &
+            trap 'tail -40 emulator.log; timeout 10 adb logcat -b crash -d || true; timeout 10 adb emu kill || true' EXIT
+            sleep 6
+            tail -35 emulator.log
+            timeout 150 adb wait-for-device
+            for i in $(seq 1 60); do
+              if timeout 6 adb shell getprop sys.boot_completed | grep -q 1; then break; fi
+              sleep 3
+            done
+            timeout 20 adb shell input keyevent 82
+            adb shell getprop ro.product.cpu.abilist
+            adb shell wm size 1440x3000
+            adb shell wm density 300
+            sleep 18
+            timeout 120 adb install sherpa.apk
+            timeout 90 adb install build/app/outputs/flutter-apk/app-common-debug.apk
+            adb shell appops set org.eu.mumulhl.ciyue REQUEST_INSTALL_PACKAGES allow
+            adb shell pm clear org.eu.mumulhl.ciyue
+            adb shell pm list packages -i | grep ttsengine
+            adb logcat -G 16M
+            adb logcat -c
+            python3 -u watch.py || { adb logcat -d -s flutter VoiceUI RepoCheck AndroidRuntime | tail -120; exit 1; }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: voice-recordings
+          path: results/
+
+
+
