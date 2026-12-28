@@ -68,6 +68,11 @@ jobs:
              await delay(3500);
              await until(()=>WidgetsBinding.instance.lifecycleState==AppLifecycleState.resumed,'apk $version',115);
              await delay(4000);
+             await until((){
+               final f=find.byKey(const ValueKey('voice-apk'));
+               return WidgetsBinding.instance.lifecycleState==AppLifecycleState.resumed && f.evaluate().isNotEmpty && (f.evaluate().first.widget as TextButton).onPressed!=null;
+             },'unlock $version',100);
+             await delay(3500);
              print('APK_END_$version');
            }
            await install(35);
@@ -130,7 +135,7 @@ jobs:
           adb('shell','cmd','media_session','volume','--stream','3','--set','13')
           print(adb('shell','am','start','-W','-n','org.eu.mumulhl.ciyue/org.eu.mumulhl.ciyue.MainActivity'))
           seen=set();rec=None;passed=[]
-          for i in range(530):
+          for i in range(500):
            log=adb('logcat','-d','-s','flutter').decode(errors='ignore')
            if i%30==0:print('status',log[-600:],adb('shell','pidof','org.eu.mumulhl.ciyue'))
            for version,file in [(35,'first.apk'),(36,'second.apk')]:
