@@ -18,7 +18,7 @@ jobs:
         run: |
           git config user.name "CI"
           git config user.email "ci@localhost"
-          git fetch origin 5a604e92d8e660de61b3e05028786528f2a7358b
+          git fetch origin e26d6967a7ff9fa4e32f42eb48337e81a46292b1
           git checkout --detach FETCH_HEAD
           git submodule update --init --recursive
 
