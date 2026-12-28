@@ -1,4 +1,4 @@
-name: Verify Ciyue voice replacement fcba5e55
+name: Verify Ciyue voice replacement d4dddacf
 on:
   push:
     branches: [ci/994-integrated-voice]
@@ -105,7 +105,8 @@ jobs:
            }
           }
           Future<void> runUi()async{
-           await delay(14500);
+           await until(()=>find.byType(Navigator).evaluate().isNotEmpty,'startup',100);
+           await delay(8000);
            nav=(find.byType(Navigator).evaluate().first as StatefulElement).state as NavigatorState;
            for(final act in [audio]){
              try{await act();}catch(e,st){
@@ -127,10 +128,11 @@ jobs:
            except Exception as e:print(e)
           adb('shell','input','keyevent','3')
           adb('shell','cmd','media_session','volume','--stream','3','--set','13')
-          adb('shell','am','start','-n','org.eu.mumulhl.ciyue/org.eu.mumulhl.ciyue.MainActivity')
+          print(adb('shell','am','start','-W','-n','org.eu.mumulhl.ciyue/org.eu.mumulhl.ciyue.MainActivity'))
           seen=set();rec=None;passed=[]
-          for i in range(1500):
+          for i in range(700):
            log=adb('logcat','-d','-s','flutter').decode(errors='ignore')
+           if i%30==0:print('status',log[-600:],adb('shell','pidof','org.eu.mumulhl.ciyue'))
            for version,file in [(35,'first.apk'),(36,'second.apk')]:
             if 'APK_START_'+str(version) in log and file not in seen:
              seen.add(file)
@@ -234,10 +236,13 @@ jobs:
             sleep 6
             tail -35 emulator.log
             timeout 150 adb wait-for-device
-            for i in $(seq 1 60); do
+            for i in $(seq 1 145); do
               if timeout 6 adb shell getprop sys.boot_completed | grep -q 1; then break; fi
               sleep 3
             done
+            adb shell getprop sys.boot_completed | grep 1
+            sleep 25
+            adb shell wm dismiss-keyguard
             timeout 20 adb shell input keyevent 82
             adb shell getprop ro.product.cpu.abilist
             adb shell wm size 1440x3000
@@ -245,21 +250,22 @@ jobs:
             for pair in first:first sherpa:second; do
               src=${pair%:*}
               dest=${pair#*:}
-              uri=$(adb shell content insert --uri content://media/external/downloads --bind _display_name:s:$dest.apk --bind mime_type:s:application/vnd.android.package-archive --bind relative_path:s:Download/ | tr -d '\r' | grep -o 'content://[^ ]*' || true)
-              if [[ ! $uri =~ /[0-9]+$ ]]; then
-                id=$(adb shell content query --uri content://media/external/downloads --projection _id:_display_name | grep "$dest.apk" | head -1 | sed -E 's/.*_id=([0-9]+).*/\1/')
-                uri=content://media/external/downloads/$id
-              fi
-              echo "$uri"
-              adb shell content write --uri "$uri" < "$src.apk"
-              adb shell content query --uri "$uri" --projection _display_name:_size
+              path="/sdcard/Download/$dest.apk"
+              adb push "$src.apk" "$path"
+              test "$(stat -c %s "$src.apk")" = "$(adb shell stat -c %s "$path" | tr -d '\r')"
+              adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file://$path"
+              for attempt in $(seq 1 25); do
+                adb shell content query --uri content://media/external/file --projection _display_name:_size | grep "$dest.apk" && break
+                sleep 2
+              done
+              adb shell content query --uri content://media/external/file --projection _display_name:_size | grep "$dest.apk"
             done
             timeout 90 adb install build/app/outputs/flutter-apk/app-common-debug.apk
             adb shell pm clear org.eu.mumulhl.ciyue
             adb shell appops set org.eu.mumulhl.ciyue REQUEST_INSTALL_PACKAGES allow
             adb logcat -G 16M
             adb logcat -c
-            python3 -u watch.py || { adb logcat -d -s flutter VoiceUI RepoCheck AndroidRuntime | tail -120; exit 1; }
+            python3 -u watch.py || { adb logcat -d -s flutter VoiceUI RepoCheck AndroidRuntime ActivityTaskManager | tail -160; exit 1; }
             adb logcat -d -s flutter VoiceUI > /tmp/voice.log
             python3 - <<'PY'
             s=open('/tmp/voice.log').read()
