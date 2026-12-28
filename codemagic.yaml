@@ -1,0 +1,45 @@
+workflows:
+  macos-dmg:
+    name: Ciyue macOS Release DMG
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      flutter: 3.50.3
+      xcode: "26.0"
+    scripts:
+      - name: Prepare pinned PR 994 sources
+        script: |
+          set -eu
+          ref=c259429f6616e9417c79d2bdc210db2d8da086c7
+          git fetch --depth=1 origin "$ref"
+          git checkout --detach "$ref"
+          git submodule update --init --recursive
+          xcodebuild -version
+          flutter pub get
+      - name: Build common release
+        script: |
+          set -eu
+          flutter build macos --release --flavor common --dart-define=GIT_COMMIT_HASH=$(git rev-parse --short=7 HEAD) --dart-define=BUILD_TIMESTAMP=$(date +%s)
+      - name: Package and verify mounted application
+        script: |
+          set -eu
+          app=build/macos/Build/Products/Release-common/Ciyue.app
+          test -x "$app/Contents/MacOS/Ciyue"
+          codesign --verify --deep --strict "$app"
+          mkdir out
+          stage=$(mktemp -d)
+          ditto "$app" "$stage/Ciyue.app"
+          ln -s /Applications "$stage/Applications"
+          dmg=out/Ciyue-$(git rev-parse --short=7 HEAD).dmg
+          hdiutil create -volname Ciyue -srcfolder "$stage" -format UDZO "$dmg"
+          hdiutil verify "$dmg"
+          mount=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
+          trap 'hdiutil detach "$mount"' EXIT
+          codesign --verify --strict --deep "$mount/Ciyue.app"
+          test -x "$mount/Ciyue.app/Contents/MacOS/Ciyue"
+          test "$(readlink "$mount/Applications")" = /Applications
+          (cd out && shasum -a 256 *.dmg > SHA256SUMS)
+    artifacts:
+      - out/*.dmg
+      - out/SHA256SUMS
