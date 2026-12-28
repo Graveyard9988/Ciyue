@@ -136,9 +136,9 @@ jobs:
           }
           Future<void> audio()async{
            for(int attempt=0;attempt<3;attempt++){
-             await open(const AudioSettingsPage());
+             await open(const Scaffold(body:SafeArea(child:SingleChildScrollView(child:Column(children:[TTSEngines(),TTSLanguages(),TTSSpeechControls()])))));
              await delay(2500);
-             if(find.byType(AudioSettingsPage).evaluate().isNotEmpty)break;
+             if(find.byType(TTSEngines).evaluate().isNotEmpty)break;
              nav=(find.byType(Navigator).evaluate().first as StatefulElement).state as NavigatorState;
            }
            for(int i=0;i<10 && find.byType(TTSEngines).evaluate().isEmpty;i++){
@@ -149,7 +149,7 @@ jobs:
              await until(()=> (find.byKey(const ValueKey('voice-apk')).evaluate().first.widget as TextButton).onPressed!=null,'ready $version',90);
              await delay(1500);
              print('APK_START_$version');
-             await tap(find.byKey(ValueKey(version==35?'voice-apk':'voice-online')));
+             if(version==35){await tap(find.byKey(const ValueKey('voice-apk')));}else{await tap(inside(TTSEngines,find.byType(SwitchListTile)));}
              await until(()=> (find.byKey(const ValueKey('voice-apk')).evaluate().first.widget as TextButton).onPressed==null,'pending $version',15);
              await delay(3500);
              await until((){
