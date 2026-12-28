@@ -1,40 +1,19 @@
-name: Publish tested voice companion
+name: Companion update channel
 on:
   push:
     branches: [ci/voice-release-994]
     paths: [.github/workflows/voice-release.yml]
 permissions:
   contents: write
-  actions: read
 jobs:
-  publish:
+  channel:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v7
-        with:
-          github-token: ${{ github.token }}
-          run-id: 52176996225
-          artifact-ids: 18003016174
-          merge-multiple: true
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -eu
-          cd "$(dirname "$(find . -name sherpa.apk -print -quit)")"
-          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          "$tools/aapt" dump badging sherpa.apk > /tmp/info
-          head -1 /tmp/info | grep "name='org.woheller69.ttsengine.ciyue' versionCode='36'"
-          for f in first sherpa; do
-            "$tools/apksigner" verify --print-certs "$f.apk" > "/tmp/$f"
-            grep 'certificate SHA-256 digest:' "/tmp/$f" | head -1 | awk '{print $NF}' > "$f.sha"
-          done
-          cmp first.sha sherpa.sha
-          signer=$(cat sherpa.sha)
-          test "${#signer}" = 64
-          echo "Signer $signer"
-          tar tzf companion-source.tar.gz > /tmp/source
-          grep -x LICENSE /tmp/source
-          sha256sum sherpa.apk companion-source.tar.gz companion.patch > SHA256SUMS
-          printf '{"version":36,"sha256":"%s"}\n' "$(sha256sum sherpa.apk | cut -d' ' -f1)" > voice.json
-          gh release create voice-preview-36 --target "$GITHUB_SHA" --prerelease --title "SherpaTTS for Ciyue • preview 36" --notes "Experimental companion, not a Ciyue release. Modified woheller69/ttsEngine ce6a45c. Debug build from run 52176996225. Updates only the matching build 35. The original signing key is not available for future builds. See the accompanying source archive, LICENSE and patch." sherpa.apk companion-source.tar.gz companion.patch SHA256SUMS voice.json
+          gh release download voice-preview-36 -p voice.json
+          jq -e '.version == 36 and (.sha256|length == 64)' voice.json
+          gh release create voice-channel --target "$GITHUB_SHA" --prerelease --title "Voice companion update channel" --notes "Machine-readable channel for Ciyue companion clients. APK and corresponding source are published under voice-preview-<version>." voice.json
