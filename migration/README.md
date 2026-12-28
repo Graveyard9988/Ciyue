@@ -1,0 +1,10 @@
+# Migrate the Ciyue voice preview
+
+Use a trusted computer, Python 3.10+, Android platform-tools and one USB-authorized phone on its primary Android profile. Keep both apps closed during the transfer. The old package must be the debuggable Ciyue preview (tested with 36). This does not access stock SherpaTTS or bypass a release application's sandbox.
+
+1. Generate your persistent key once with the fork's tools/setup_voice_key.py on ci/voice-release-994. Keep an encrypted offline backup and store its password separately. The helper sets VOICE_KEYSTORE_B64 and VOICE_STORE_PASSWORD. Never commit the key.
+2. In the fork on ci/voice-migration-994 create or edit migration/build-request.txt with today's date. This starts the signed build. Download stable-companion from Actions, extract stable.apk and compare the certificate SHA-256 in the signing log to the helper output before installing.
+3. Run python migrate.py stable.apk NEW_BACKUP_DIRECTORY in a terminal. Use a new directory outside cloud sync with space for all models. Protect it as private data. The script stops the preview, backs up its model files, SQLite database and preferences locally, installs the separate stable package, transfers files over USB using ADB reverse and checks SHA-256. Do not disconnect during transfer.
+4. Select SherpaTTS (Stable) in Ciyue Audio Settings. Test offline speech in both languages and inspect your settings. Existing Ciyue preferences stay in Ciyue. The Android-wide default TTS engine is unchanged. Keep the preview and backup until satisfied.
+
+The tool refuses an existing destination. If interrupted, keep your backup and the preview. Remove only an incomplete stable install after verifying it contains no user data before retrying with a fresh directory. Never remove the source to resolve an installation conflict. Update the stable package only with builds signed using the same key. The preview update feed is separate. No signing credentials or user backups are uploaded by the transfer script.

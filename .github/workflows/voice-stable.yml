@@ -1,0 +1,57 @@
+name: Build companion using the owner's persistent key
+on:
+  push:
+    branches: [ci/voice-migration-994]
+    paths: [migration/build-request.txt]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: |
+          curl -fLsS https://github.com/Graveyard9988/Ciyue/releases/download/voice-preview-36/companion-source.tar.gz -o companion-source.tar.gz
+          echo "60cb9633a1746493977c18b7fc54cc513754604c81113226240c5582e25b8de8  companion-source.tar.gz" | sha256sum -c -
+          bash migration/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-companion
+          path: |
+            voice-source/app/build/outputs/apk/release/app-release-unsigned.apk
+            stable-source.tar.gz
+  sign:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: unsigned-companion
+      - name: Sign the release without running upstream build scripts
+        env:
+          KEY_B64: ${{ secrets.VOICE_KEYSTORE_B64 }}
+          VOICE_STORE_PASSWORD: ${{ secrets.VOICE_STORE_PASSWORD }}
+        run: |
+          set -eu
+          umask 077
+          test -n "$KEY_B64"
+          test -n "$VOICE_STORE_PASSWORD"
+          key="$RUNNER_TEMP/voice.p12"
+          trap 'rm -f "$key"' EXIT
+          printf %s "$KEY_B64" | base64 -d > "$key"
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias voice --ks-pass env:VOICE_STORE_PASSWORD --out stable.apk voice-source/app/build/outputs/apk/release/app-release-unsigned.apk
+          "$tools/apksigner" verify --print-certs stable.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stable-companion
+          path: |
+            stable.apk
+            stable-source.tar.gz

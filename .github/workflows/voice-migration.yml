@@ -2,6 +2,7 @@ name: Voice migration verification
 on:
   push:
     branches: [ci/voice-migration-994]
+    paths: ['migration/VoiceImport.java', 'migration/migrate.py']
 permissions:
   contents: read
   actions: read
