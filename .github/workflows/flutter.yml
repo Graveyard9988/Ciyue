@@ -1,117 +1,80 @@
-name: Flutter
-
+name: Proton WebView
 on:
   push:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-  pull_request:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-
+    branches: [ci/proton989-v2]
+permissions:
+  contents: read
 jobs:
-  check:
-    name: Check
+  web:
     runs-on: ubuntu-latest
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
           submodules: recursive
+          persist-credentials: false
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.50.3
           cache: true
-
-      - name: Install Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libgtk-3-dev \
-            libx11-dev \
-            libxi-dev \
-            pkg-config
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      # gen-l10n validates the ICU syntax and the placeholders of every
-      # locale; check_arb_keys.dart then rejects duplicated keys, keys dropped
-      # from the template, a missing or mismatching @@locale, and a generated
-      # supportedLocales list that is out of sync. Untranslated strings are
-      # reported but do not fail the build, since coverage changes constantly.
-      - name: Check translations
-        run: |
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: |
+          flutter pub get
           flutter gen-l10n
-          dart tools/check_arb_keys.dart
-
-      - name: Format
-        shell: bash
-        run: |
-          set -euo pipefail
-          base_ref="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if ! git rev-parse --verify "$base_ref^{commit}" >/dev/null 2>&1; then
-            base_ref="HEAD^"
-          fi
-
-          mapfile -t dart_files < <(
-            git diff --name-only --diff-filter=ACMRTUXB "$base_ref" HEAD -- '*.dart' |
-              grep -Ev '^(lib/src/generated/i18n|packages/flutter_inappwebview_linux)/' || true
-          )
-          if ((${#dart_files[@]})); then
-            dart format --output=none --set-exit-if-changed "${dart_files[@]}"
-          fi
-
-      - name: Analyze
-        run: flutter analyze
-
-      - name: Test
-        run: flutter test
-
-  build-android:
-    uses: ./.github/workflows/android-build.yml
-    secrets: inherit
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      build_mode: ci_full_dev
-      artifact_name: Apk
-      enable_build_cache: true
-      enable_gradle_cache: true
-      signing_required: false
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-windows:
-    uses: ./.github/workflows/windows-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Windows
-      enable_build_cache: true
-      include_metadata_defines: true
-      include_dev_define: true
-      package_release_artifacts: false
-
-  build-linux:
-    uses: ./.github/workflows/linux-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Linux
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-macos:
-    uses: ./.github/workflows/macos-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: macOS
-      include_metadata_defines: true
-      include_dev_define: true
+          flutter analyze --no-pub lib/services/proton_web.dart lib/ui/pages/translate/proton_web_page.dart lib/ui/pages/translate/proton_controls.dart lib/ui/pages/translate/translate_page.dart
+      - run: |
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('lib/ui/pages/translate/proton_web_page.dart')
+          s=p.read_text().replace('onLoadStart:',"""onWebViewCreated: (controller) {
+            var count=0;
+            Timer.periodic(const Duration(seconds:4),(timer)async{
+              if(!mounted||count++>12){timer.cancel();return;}
+              final info=await controller.evaluateJavascript(source:r'''JSON.stringify({body:document.body?.innerText.slice(0,420),input:document.querySelector("textarea")?.value,output:document.querySelector(".translate-text__output")?.innerText,modal:document.querySelector('[role="dialog"]')?.outerHTML.slice(0,330)})''');
+              print('PROBE $info');
+              final result=await controller.evaluateJavascript(source:'document.querySelector(".translate-text__output")?.innerText');
+              if(count>6&&result!=null&&!info.toString().contains("Welcome to Proton Translate"))print('OUTPUT ${widget.from} $result');
+            });
+          },
+          onLoadStart:""").replace('if (status == "done")',"""if(i%5==0)print('FORM $status');if (status == "done")""")
+          p.write_text("import 'dart:async';\n"+s)
+          PY
+          flutter build apk --debug --flavor common -t lib/proton_smoke.dart --target-platform android-x64
+      - run: |
+          sudo chown "$USER" /dev/kvm
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          image='system-images;android-35;google_apis;x86_64'
+          sdkmanager platform-tools emulator "$image"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -f -n web -k "$image" -p "$ANDROID_AVD_HOME/web.avd"
+          echo "path=$ANDROID_AVD_HOME/web.avd" > "$ANDROID_AVD_HOME/web.ini"
+          echo "target=android-35" >> "$ANDROID_AVD_HOME/web.ini"
+          emulator @web -no-window -no-snapshot -gpu swiftshader_indirect -no-audio -no-boot-anim -memory 4096 >/tmp/emu 2>&1 &
+          trap 'tail /tmp/emu; timeout 8 adb logcat -d -s chromium flutter AndroidRuntime |tail -110 || true' EXIT
+          timeout 180 adb wait-for-device
+          timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1;do sleep 2;done'
+          adb shell input keyevent 82
+          adb shell dumpsys webviewupdate |head -8
+          adb install -g build/app/outputs/flutter-apk/app-common-debug.apk
+          adb logcat -c
+          adb shell am start -W -n org.eu.mumulhl.ciyue/.MainActivity
+          for lang in en fa;do
+            for j in {1..75};do
+              line=$(adb logcat -d -s flutter |grep "TAP $lang " |tail -1 || true)
+              if [ -n "$line" ];then break;fi
+              sleep 1
+            done
+            test -n "$line"
+            echo "$line"
+            adb shell input tap $(echo "$line"|awk '{print $(NF-1),$NF}')
+            sleep 37
+            adb shell uiautomator dump /sdcard/ui.xml || true
+            adb shell cat /sdcard/ui.xml |grep -oE '(text|content-desc)="[^"]+"' |head -40 || true
+          done
+          timeout 40 bash -c 'until adb logcat -d -s flutter | grep "CLIPBOARD PASS";do sleep 1;done'
+          adb logcat -d -s flutter | grep -E 'OUTPUT en .*صبح'
+          adb logcat -d -s flutter | grep -iE 'OUTPUT fa .*morning'

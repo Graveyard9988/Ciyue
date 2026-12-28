@@ -1,13 +1,12 @@
+import "package:ciyue/ui/pages/translate/proton_web_page.dart";
 import "package:ciyue/services/proton_translate.dart";
 import "package:ciyue/services/translation_sources.dart";
 import "package:ciyue/src/generated/i18n/app_localizations.dart";
-import "package:flutter/services.dart";
 import "package:material_ui/material_ui.dart";
 import "package:url_launcher/url_launcher.dart";
 
-Future<void> _open(BuildContext context, Uri uri, {String? copy}) async {
+Future<void> _open(BuildContext context, Uri uri) async {
   try {
-    if (copy != null) await Clipboard.setData(ClipboardData(text: copy));
     if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
   } catch (_) {
     // Never include user text or a platform error in the notification.
@@ -20,42 +19,23 @@ Future<void> _open(BuildContext context, Uri uri, {String? copy}) async {
 }
 
 class ProtonWebButton extends StatelessWidget {
-  const ProtonWebButton(this.input, {super.key});
+  const ProtonWebButton(this.input, this.from, this.to, {super.key});
   final TextEditingController input;
+  final String from, to;
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context)!;
     return TextButton.icon(
-      icon: const Icon(Icons.open_in_new, size: 18),
+      icon: const Icon(Icons.translate, size: 18),
       label: Text(l.protonWeb),
       onPressed: () async {
         final text = input.text;
-        if (text.trim().isEmpty) return _open(context, protonWeb);
-        final copy = await showDialog<bool>(
-          context: context,
-          builder: (ctx) => AlertDialog(
-            title: Text(l.protonWeb),
-            content: Text(l.protonPaste),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: Text(l.cancel),
-              ),
-              TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: Text(l.protonOpen),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: Text(l.protonCopy),
-              ),
-            ],
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) => ProtonWebPage(text: text, from: from, to: to),
           ),
         );
-        if (context.mounted && copy != null) {
-          await _open(context, protonWeb, copy: copy ? text : null);
-        }
       },
     );
   }
