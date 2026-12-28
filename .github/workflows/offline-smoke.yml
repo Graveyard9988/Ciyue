@@ -105,8 +105,8 @@ jobs:
            }
           }
           Future<void> runUi()async{
-           await until(()=>find.byType(Navigator).evaluate().isNotEmpty,'startup',100);
-           await delay(8000);
+           await delay(16000);
+           await until(()=>find.byType(Navigator).evaluate().isNotEmpty,'startup',80);
            nav=(find.byType(Navigator).evaluate().first as StatefulElement).state as NavigatorState;
            for(final act in [audio]){
              try{await act();}catch(e,st){
@@ -118,7 +118,7 @@ jobs:
           }
           END_FILE
           sed -i '1i import "ui_probe.dart" as probe;' lib/main.dart
-          sed -i '/^void main(List<String> args) async {/a\  probe.runUi();' lib/main.dart
+          sed -i '/^  WidgetsFlutterBinding.ensureInitialized();/a\  probe.runUi();' lib/main.dart
           cat > watch.py <<'END_FILE'
           import time,subprocess as sp,os,math,array,wave
           def adb(*args):
@@ -130,7 +130,7 @@ jobs:
           adb('shell','cmd','media_session','volume','--stream','3','--set','13')
           print(adb('shell','am','start','-W','-n','org.eu.mumulhl.ciyue/org.eu.mumulhl.ciyue.MainActivity'))
           seen=set();rec=None;passed=[]
-          for i in range(700):
+          for i in range(530):
            log=adb('logcat','-d','-s','flutter').decode(errors='ignore')
            if i%30==0:print('status',log[-600:],adb('shell','pidof','org.eu.mumulhl.ciyue'))
            for version,file in [(35,'first.apk'),(36,'second.apk')]:
@@ -156,7 +156,7 @@ jobs:
               if 'versionCode='+str(version)+' ' in state:
                print('APK_CONFIRMED',version,flush=True);break
              else:raise RuntimeError(file)
-           if 'UI_FAIL' in log:raise RuntimeError(log[-1800:])
+           if 'UI_FAIL' in log or 'Unhandled Exception:' in log:raise RuntimeError(log[-1800:])
            if 'UI_DONE' in log:break
            time.sleep(1)
           assert len(seen)==2 and 'UI_DONE' in log
