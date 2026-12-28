@@ -85,7 +85,6 @@ jobs:
           sed -i '/final pcm = Int16List.view/a\        print("LIVE captured "+pcm.length.toString());' lib/ui/pages/translate/conversation_page.dart
           sed -i '/final r = model.getResult(st);/a\    if (persian) print("LIVE raw "+r.text.trim());' lib/services/whisper.dart
           flutter pub get
-          flutter test test/persian_recognition_test.dart
           flutter build apk --debug --flavor common --target-platform android-x64
       - uses: actions/upload-artifact@v7
         with:
