@@ -324,6 +324,8 @@
   "@conversationOnline": {},
   "conversationTitle": "مکالمه",
   "@conversationTitle": {},
+  "protonWebFailed": "انتقال متن به پروتون انجام نشد. اتصال اینترنت و زبان‌ها را بررسی کنید و دوباره تلاش کنید.",
+  "@protonWebFailed": {},
   "protonWeb": "ترجمهٔ وب پروتون",
   "@protonWeb": {},
   "protonPaste": "متن را در کلیپ‌بورد دستگاه کپی کنید و در وب‌سایت پروتون بچسبانید. می‌توانید سایت را بدون کپی هم باز کنید.",

@@ -157,7 +157,11 @@ class _AiTranslatePageState extends State<AiTranslatePage> {
                                   false,
                                 ),
                               ),
-                              ProtonWebButton(viewModel.inputController),
+                              ProtonWebButton(
+                                viewModel.inputController,
+                                viewModel.sourceLanguage,
+                                viewModel.targetLanguage,
+                              ),
                               _TranslateButton(
                                 onPressed:
                                     viewModel.inputController.text.isEmpty
@@ -792,7 +796,11 @@ class _DesktopTranslateView extends StatelessWidget {
                               alignment: WrapAlignment.end,
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
-                                ProtonWebButton(viewModel.inputController),
+                                ProtonWebButton(
+                                  viewModel.inputController,
+                                  viewModel.sourceLanguage,
+                                  viewModel.targetLanguage,
+                                ),
                                 if (viewModel.inputController.text.isNotEmpty)
                                   IconButton(
                                     tooltip: AppLocalizations.of(context)!

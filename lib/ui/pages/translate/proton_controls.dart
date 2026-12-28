@@ -1,3 +1,6 @@
+import "dart:io";
+
+import "package:ciyue/ui/pages/translate/proton_web_page.dart";
 import "package:ciyue/services/proton_translate.dart";
 import "package:ciyue/services/translation_sources.dart";
 import "package:ciyue/src/generated/i18n/app_localizations.dart";
@@ -20,17 +23,29 @@ Future<void> _open(BuildContext context, Uri uri, {String? copy}) async {
 }
 
 class ProtonWebButton extends StatelessWidget {
-  const ProtonWebButton(this.input, {super.key});
+  const ProtonWebButton(this.input, this.from, this.to, {super.key});
   final TextEditingController input;
+  final String from, to;
 
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context)!;
     return TextButton.icon(
-      icon: const Icon(Icons.open_in_new, size: 18),
+      icon: Icon(
+        Platform.isAndroid ? Icons.translate : Icons.open_in_new,
+        size: 18,
+      ),
       label: Text(l.protonWeb),
       onPressed: () async {
         final text = input.text;
+        if (Platform.isAndroid) {
+          await Navigator.of(context).push<void>(
+            MaterialPageRoute(
+              builder: (_) => ProtonWebPage(text: text, from: from, to: to),
+            ),
+          );
+          return;
+        }
         if (text.trim().isEmpty) return _open(context, protonWeb);
         final copy = await showDialog<bool>(
           context: context,
