@@ -1,7 +1,7 @@
-name: Ciyue voice companion
+name: Verify Ciyue voice replacement fcba5e55
 on:
   push:
-    branches: [ci/voice-replacement-994]
+    branches: [ci/994-integrated-voice]
 permissions:
   contents: read
 jobs:
@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: fcba5e55ced97917981a942a9e7536fea8cdeec1
+          ref: d4dddacfa640f4af3fe8549b2edcda022b23dbee
           fetch-depth: 0
           submodules: recursive
       - uses: actions/checkout@v7
@@ -62,11 +62,15 @@ jobs:
              await driver.drag(find.byType(ListView).first,const Offset(0,-360));await delay();
            }
            await tap(inside(TTSEngines,find.byIcon(Icons.refresh)));
-           await tap(inside(TTSEngines,find.byType(AppDropdown<String>)));
-           await tap(find.text('SherpaTTS (Ciyue)').last);
-           await until(()=>settings.ttsEngine=='org.woheller69.ttsengine.ciyue','engine',45);
-           await delay(2500);
-           await tap(inside(TTSEngines,find.byIcon(Icons.refresh)));
+           Future<void> install(int version)async{
+             print('APK_START_$version');
+             await tap(find.byKey(const ValueKey('voice-apk')));
+             await delay(3500);
+             await until(()=>WidgetsBinding.instance.lifecycleState==AppLifecycleState.resumed,'apk $version',115);
+             await delay(4000);
+             print('APK_END_$version');
+           }
+           await install(35);
            for(final step in ['first','cancel','interrupt','replace','repeat']){
              final name=step=='first'?'Download Persian voice (Gyro)':'Download English voice (Ryan)';
              print('VOICE_REQUEST $name');
@@ -85,8 +89,20 @@ jobs:
              await until(()=>ttsLanguages.any((v)=>v.toString().startsWith(code)),'refresh $code');
              print('LANGUAGE_REFRESH $code $ttsLanguages');
              print('VOICE_RETURN $name');
+             if(step=='first')await install(36);
            }
            await delay(2500);
+           await until(()=>settings.ttsEngine=='org.woheller69.ttsengine.ciyue','engine',45);
+           await delay(2500);
+           print("UI_ENGINE ${settings.ttsEngine} ${ttsLanguages.take(18)}");
+           for(final tag in ['en','fa']){
+             final passage=tag=='fa'?'این یک آزمایش صدای فارسی است. امروز صبح با دوستم به کتابخانه رفتم و چند صفحه از کتاب تازه را خواندم. پایان آزمایش فارسی.':'This is a test of the English voice. This morning I walked to the library with my friend and read several pages of a new book. End of the English test.';
+             await input(find.byType(TTSSpeechControls),passage);
+             print('AUTO_BEGIN_$tag');
+             await tap(inside(TTSSpeechControls,find.byIcon(Icons.play_arrow)));
+             await delay(24000);
+             print('AUTO_END_$tag');
+           }
           }
           Future<void> runUi()async{
            await delay(14500);
@@ -102,6 +118,47 @@ jobs:
           END_FILE
           sed -i '1i import "ui_probe.dart" as probe;' lib/main.dart
           sed -i '/^void main(List<String> args) async {/a\  probe.runUi();' lib/main.dart
+          cat > watch.py <<'END_FILE'
+          import time,subprocess as sp,os,math,array,wave
+          def adb(*args):
+           return sp.check_output(['adb',*args],timeout=25)
+          def snap(label):
+           try:open('results/'+label+'.png','wb').write(adb('exec-out','screencap','-p'))
+           except Exception as e:print(e)
+          adb('shell','input','keyevent','3')
+          adb('shell','cmd','media_session','volume','--stream','3','--set','13')
+          adb('shell','am','start','-n','org.eu.mumulhl.ciyue/org.eu.mumulhl.ciyue.MainActivity')
+          seen=set();rec=None;passed=[]
+          for i in range(1500):
+           log=adb('logcat','-d','-s','flutter').decode(errors='ignore')
+           for version,file in [(35,'first.apk'),(36,'second.apk')]:
+            if 'APK_START_'+str(version) in log and file not in seen:
+             seen.add(file)
+             import xml.etree.ElementTree as ET,re
+             for trial in range(35):
+              time.sleep(1)
+              dump=adb('exec-out','uiautomator','dump','/dev/tty').decode(errors='ignore')
+              if '</hierarchy>' not in dump:continue
+              nodes=list(ET.fromstring(dump.split('</hierarchy>')[0]+'</hierarchy>').iter('node'))
+              def click(n):
+               x,y,r,b=map(int,re.findall(r'\d+',n.get('bounds')))
+               adb('shell','input','tap',str((x+r)//2),str((y+b)//2))
+              texts=[n.get('text') for n in nodes]
+              print('picker',version,texts[:25],flush=True)
+              if trial%5==0:print(trial)
+              target=next((n for n in nodes if n.get('text','').lower() in [file,file[:-4],'install','update','continue'] and n.get('enabled')=='true'),None)
+              if target is not None:click(target)
+              elif 'Downloads' in texts and 'Recent' in texts:click(next(n for n in nodes if n.get('text')=='Downloads'))
+              elif any(n.get('content-desc')=='Show roots' for n in nodes):click(next(n for n in nodes if n.get('content-desc')=='Show roots'))
+              state=adb('shell','dumpsys','package','org.woheller69.ttsengine.ciyue').decode()
+              if 'versionCode='+str(version)+' ' in state:
+               print('APK_CONFIRMED',version,flush=True);break
+             else:raise RuntimeError(file)
+           if 'UI_FAIL' in log:raise RuntimeError(log[-1800:])
+           if 'UI_DONE' in log:break
+           time.sleep(1)
+          assert len(seen)==2 and 'UI_DONE' in log
+          END_FILE
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.50.3
@@ -130,6 +187,10 @@ jobs:
           test -s /tmp/engUS/name
           mkdir -p app/src/main/assets
           cp -r /tmp/engUS app/src/main/assets/seed
+          sed -i '/cb.audioAvailable(samples, offset, bytesToWrite)/i\            if (offset == 0 \&\& samples.any { it.toInt() != 0 }) Log.i("VoiceUI", "PCM " + TtsEngine.lang)' "$(find app/src/main -name TtsService.kt | head -1)"
+          bash gradlew --no-daemon :app:assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/first.apk"
+          sed -i 's/versionCode = 35/versionCode = 36/;s/versionName = "3.5"/versionName = "3.5.1"/' app/build.gradle.kts
           bash gradlew --no-daemon :app:assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/sherpa.apk"
           unzip -l "$GITHUB_WORKSPACE/sherpa.apk" | grep 'lib/x86_64/' | head
@@ -181,18 +242,37 @@ jobs:
             adb shell getprop ro.product.cpu.abilist
             adb shell wm size 1440x3000
             adb shell wm density 300
-            timeout 90 adb install sherpa.apk
+            for pair in first:first sherpa:second; do
+              src=${pair%:*}
+              dest=${pair#*:}
+              uri=$(adb shell content insert --uri content://media/external/downloads --bind _display_name:s:$dest.apk --bind mime_type:s:application/vnd.android.package-archive --bind relative_path:s:Download/ | tr -d '\r' | grep -o 'content://[^ ]*' || true)
+              if [[ ! $uri =~ /[0-9]+$ ]]; then
+                id=$(adb shell content query --uri content://media/external/downloads --projection _id:_display_name | grep "$dest.apk" | head -1 | sed -E 's/.*_id=([0-9]+).*/\1/')
+                uri=content://media/external/downloads/$id
+              fi
+              echo "$uri"
+              adb shell content write --uri "$uri" < "$src.apk"
+              adb shell content query --uri "$uri" --projection _display_name:_size
+            done
             timeout 90 adb install build/app/outputs/flutter-apk/app-common-debug.apk
-            adb shell pm clear org.woheller69.ttsengine.ciyue
             adb shell pm clear org.eu.mumulhl.ciyue
+            adb shell appops set org.eu.mumulhl.ciyue REQUEST_INSTALL_PACKAGES allow
             adb logcat -G 16M
             adb logcat -c
-            adb shell am start -n org.eu.mumulhl.ciyue/org.eu.mumulhl.ciyue.MainActivity
+            python3 -u watch.py || { adb logcat -d -s flutter VoiceUI RepoCheck AndroidRuntime | tail -120; exit 1; }
+            adb logcat -d -s flutter VoiceUI > /tmp/voice.log
+            python3 - <<'PY'
+            s=open('/tmp/voice.log').read()
+            for tag,code in [('en','eng'),('fa','fas')]:
+                part=s.split('AUTO_BEGIN_'+tag)[1].split('AUTO_END_'+tag)[0]
+                print(tag,part.count('PCM '+code))
+                assert 'PCM '+code in part
+            PY
             for i in $(seq 1 350); do
               logs=$(adb logcat -d -s flutter VoiceUI AndroidRuntime)
               if grep -q UI_FAIL <<< "$logs"; then echo "$logs" | tail -50; exit 1; fi
               if grep -q UI_DONE <<< "$logs"; then
-                echo "$logs" | grep -E 'LANGUAGE_REFRESH|VOICE_RETURN|UI_ENGINE|UI_DONE|VoiceUI|DIALOG_ACTION'
+                echo "$logs" | grep -v "PCM " | grep -E 'LANGUAGE_REFRESH|VOICE_RETURN|UI_ENGINE|UI_DONE|VoiceUI|DIALOG_ACTION'
                 grep -q 'Injected failure before commit' <<< "$logs"
                 grep -q 'Verified replacement and preserved Persian' <<< "$logs"
                 grep -q 'Replaced eng with en_US-ryan-medium' <<< "$logs"
