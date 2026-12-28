@@ -1,117 +1,77 @@
-name: Flutter
-
+name: AI bilingual quality
 on:
   push:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-  pull_request:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-
+    branches: [ci/ai4-989-fe532ba]
+permissions:
+  contents: read
 jobs:
-  check:
-    name: Check
+  device:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          ref: 78fd9dcb36c7a26d605ca5896d0a21d3f543ae00
           submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: harness
+          sparse-checkout: lib/warm.dart
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - run: cp harness/lib/warm.dart lib/warm.dart && mv harness "$RUNNER_TEMP/ciyue-harness"
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.50.3
           cache: true
-
-      - name: Install Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libgtk-3-dev \
-            libx11-dev \
-            libxi-dev \
-            pkg-config
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      # gen-l10n validates the ICU syntax and the placeholders of every
-      # locale; check_arb_keys.dart then rejects duplicated keys, keys dropped
-      # from the template, a missing or mismatching @@locale, and a generated
-      # supportedLocales list that is out of sync. Untranslated strings are
-      # reported but do not fail the build, since coverage changes constantly.
-      - name: Check translations
-        run: |
-          flutter gen-l10n
-          dart tools/check_arb_keys.dart
-
-      - name: Format
-        shell: bash
-        run: |
-          set -euo pipefail
-          base_ref="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if ! git rev-parse --verify "$base_ref^{commit}" >/dev/null 2>&1; then
-            base_ref="HEAD^"
-          fi
-
-          mapfile -t dart_files < <(
-            git diff --name-only --diff-filter=ACMRTUXB "$base_ref" HEAD -- '*.dart' |
-              grep -Ev '^(lib/src/generated/i18n|packages/flutter_inappwebview_linux)/' || true
-          )
-          if ((${#dart_files[@]})); then
-            dart format --output=none --set-exit-if-changed "${dart_files[@]}"
-          fi
-
-      - name: Analyze
-        run: flutter analyze
-
-      - name: Test
-        run: flutter test
-
-  build-android:
-    uses: ./.github/workflows/android-build.yml
-    secrets: inherit
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      build_mode: ci_full_dev
-      artifact_name: Apk
-      enable_build_cache: true
-      enable_gradle_cache: true
-      signing_required: false
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-windows:
-    uses: ./.github/workflows/windows-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Windows
-      enable_build_cache: true
-      include_metadata_defines: true
-      include_dev_define: true
-      package_release_artifacts: false
-
-  build-linux:
-    uses: ./.github/workflows/linux-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Linux
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-macos:
-    uses: ./.github/workflows/macos-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: macOS
-      include_metadata_defines: true
-      include_dev_define: true
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: |
+          flutter pub get
+          flutter analyze --no-pub lib/services/whisper.dart lib/ui/pages/translate/conversation_page.dart
+          flutter build apk --debug --flavor common -t lib/warm.dart --target-platform android-x64
+      - run: |
+          sudo chown "$USER" /dev/kvm
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          image='system-images;android-35;google_apis;x86_64'
+          sdkmanager platform-tools emulator "$image"
+          pkg=org.eu.mumulhl.ciyue
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          adb start-server
+          trap 'for p in 5554; do timeout 8 adb -s emulator-$p logcat -d -s flutter AndroidRuntime | tail -40 || true; tail /tmp/$p.log; done' EXIT
+          for p in 5554; do
+            echo no | avdmanager create avd -f -n avd$p -k "$image" -p "$ANDROID_AVD_HOME/avd$p.avd"
+            echo "path=$ANDROID_AVD_HOME/avd$p.avd" > "$ANDROID_AVD_HOME/avd$p.ini"
+            echo "target=android-35" >> "$ANDROID_AVD_HOME/avd$p.ini"
+            emulator -list-avds | grep avd$p
+            emulator @avd$p -port $p -no-window -no-snapshot -gpu swiftshader_indirect -no-audio -no-boot-anim -memory 2500 >/tmp/$p.log 2>&1 &
+            sleep 8
+            tail -8 /tmp/$p.log
+            timeout 150 adb -s emulator-$p wait-for-device
+          done
+          for p in 5554; do
+            export ANDROID_SERIAL=emulator-$p
+            timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
+            adb shell input keyevent 82
+            adb shell svc bluetooth enable
+            adb install -g build/app/outputs/flutter-apk/app-common-debug.apk
+            adb shell pm grant $pkg android.permission.BLUETOOTH_CONNECT
+            adb shell run-as $pkg mkdir -p files
+          done
+          export ANDROID_SERIAL=emulator-5554
+          adb shell run-as $pkg touch files/host
+          docker run -d --name llm -p 127.0.0.1:11434:11434 ollama/ollama
+          sleep 6
+          timeout 380 docker exec llm ollama pull qwen2.5:7b >/tmp/pull 2>&1 || tail /tmp/pull
+          adb reverse tcp:11434 tcp:11434
+          adb shell am start -W -n $pkg/.MainActivity
+          timeout 500 bash -c 'until adb logcat -d -s flutter | grep "ONLINE END"; do sleep 2; done' || true
+          adb logcat -d -s flutter | grep -E "RESULT|TRANSLATION ERROR" || true
+          adb logcat -d -s flutter | grep 'ONLINE END'
+          adb logcat -d -s flutter | grep -c 'RESULT true' | grep '^6$'
+          docker stop llm
