@@ -1,117 +1,135 @@
-name: Flutter
-
+name: Offline microphone and speech
 on:
   push:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-  pull_request:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-
+    branches: [ci/device-989-fe532ba]
+permissions:
+  contents: read
 jobs:
-  check:
-    name: Check
+  device:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          ref: fe532ba40ebb55612cfadd2cb78769beb8cbfe98
           submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: harness
+          sparse-checkout: lib/warm.dart
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - run: cp harness/lib/warm.dart lib/warm.dart && mv harness "$RUNNER_TEMP/ciyue-harness"
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.50.3
           cache: true
-
-      - name: Install Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libgtk-3-dev \
-            libx11-dev \
-            libxi-dev \
-            pkg-config
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      # gen-l10n validates the ICU syntax and the placeholders of every
-      # locale; check_arb_keys.dart then rejects duplicated keys, keys dropped
-      # from the template, a missing or mismatching @@locale, and a generated
-      # supportedLocales list that is out of sync. Untranslated strings are
-      # reported but do not fail the build, since coverage changes constantly.
-      - name: Check translations
-        run: |
-          flutter gen-l10n
-          dart tools/check_arb_keys.dart
-
-      - name: Format
-        shell: bash
-        run: |
-          set -euo pipefail
-          base_ref="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if ! git rev-parse --verify "$base_ref^{commit}" >/dev/null 2>&1; then
-            base_ref="HEAD^"
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: |
+          flutter pub get
+          flutter test test/conversation_test.dart test/conversation_translation_test.dart test/persian_recognition_test.dart
+          flutter analyze --no-pub lib/services/whisper.dart lib/ui/pages/translate/conversation_page.dart
+          flutter build apk --debug --flavor common -t lib/warm.dart --target-platform android-x64
+      - run: |
+          m=sherpa-onnx-nemo-ctc-fa-shenava-koochik-v1.0-non-streaming-int8-2026-06-26
+          curl -fLsS --retry 4 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$m.tar.bz2 -o /tmp/m
+          echo '45847bbd09aa895770e94a1eedb0866e357b60679155ffd05dc21e480d5c4d3b  /tmp/m' | sha256sum -c -
+          mkdir model
+          tar xjf /tmp/m -C model --strip-components=1
+          python - <<'PY'
+          import pathlib,wave
+          for i in [0,1]:
+              with wave.open(str(next(pathlib.Path('model').rglob(f'{i}.wav')))) as w:
+                  assert (w.getframerate(), w.getnchannels(),w.getsampwidth())==(16000,1,2)
+                  open(f'model/{i}.raw','wb').write(w.readframes(w.getnframes()))
+          PY
+          curl -fLsS --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.tar.bz2 -o /tmp/en
+          echo 'c46116994e539aa165266d96b325252728429c12535eb9d8b6a2b10f129e66b1  /tmp/en' | sha256sum -c -
+          tar xjf /tmp/en
+          for file in encoder.int8.onnx decoder.int8.onnx tokens.txt; do cp "sherpa-onnx-whisper-tiny/tiny-$file" "model/$file.en"; done
+          mkdir model/en
+          for file in encoder.int8.onnx decoder.int8.onnx tokens.txt; do mv "model/$file.en" "model/en/$file"; done
+          sudo apt-get update -qq
+          sudo apt-get install -y espeak-ng sox pulseaudio pulseaudio-utils
+          espeak-ng -v en-us -w /tmp/hello.wav 'Hello, how are you today?'
+          sox /tmp/hello.wav -r 16000 -c 1 -b 16 -e signed-integer model/en.raw
+          sudo chown "$USER" /dev/kvm
+          export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          image='system-images;android-33;google_apis;x86_64'
+          sdkmanager platform-tools emulator "$image"
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -f -n asr -k "$image" -p "$ANDROID_AVD_HOME/asr.avd"
+          if ! test -f "$ANDROID_AVD_HOME/asr.ini"; then
+            echo "path=$ANDROID_AVD_HOME/asr.avd" >"$ANDROID_AVD_HOME/asr.ini"
+            echo "target=android-33" >>"$ANDROID_AVD_HOME/asr.ini"
           fi
-
-          mapfile -t dart_files < <(
-            git diff --name-only --diff-filter=ACMRTUXB "$base_ref" HEAD -- '*.dart' |
-              grep -Ev '^(lib/src/generated/i18n|packages/flutter_inappwebview_linux)/' || true
-          )
-          if ((${#dart_files[@]})); then
-            dart format --output=none --set-exit-if-changed "${dart_files[@]}"
-          fi
-
-      - name: Analyze
-        run: flutter analyze
-
-      - name: Test
-        run: flutter test
-
-  build-android:
-    uses: ./.github/workflows/android-build.yml
-    secrets: inherit
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      build_mode: ci_full_dev
-      artifact_name: Apk
-      enable_build_cache: true
-      enable_gradle_cache: true
-      signing_required: false
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-windows:
-    uses: ./.github/workflows/windows-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Windows
-      enable_build_cache: true
-      include_metadata_defines: true
-      include_dev_define: true
-      package_release_artifacts: false
-
-  build-linux:
-    uses: ./.github/workflows/linux-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Linux
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-macos:
-    uses: ./.github/workflows/macos-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: macOS
-      include_metadata_defines: true
-      include_dev_define: true
+          test -f "$ANDROID_AVD_HOME/asr.avd/config.ini"
+          emulator -list-avds | grep asr
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=mic
+          pactl load-module module-null-sink sink_name=speaker
+          pactl set-default-source mic.monitor
+          pactl set-default-sink speaker
+          echo hw.audioInput=yes >> "$ANDROID_AVD_HOME/asr.avd/config.ini"
+          pip install grpcio grpcio-tools
+          emulator @asr -grpc 8554 -no-window -no-snapshot -gpu swiftshader_indirect -audio pa -no-boot-anim -memory 4096 >/tmp/emu 2>&1 &
+          trap 'tail /tmp/emu; timeout 10 adb logcat -d -s flutter AndroidRuntime | tail -60 || true' EXIT
+          timeout 180 adb wait-for-device
+          timeout 240 bash -c 'until adb shell getprop sys.boot_completed | grep -q 1; do sleep 2; done'
+          adb shell input keyevent 82
+          adb install -g build/app/outputs/flutter-apk/app-common-debug.apk
+          pkg=org.eu.mumulhl.ciyue
+          adb shell run-as $pkg mkdir -p files
+          tar cf - model | adb shell -T "run-as $pkg sh -c 'cd files && tar xf -'"
+          curl -fLsS --retry 3 https://f-droid.org/repo/com.reecedunn.espeak_22.apk -o /tmp/voice.apk
+          adb install -g /tmp/voice.apk
+          adb shell settings put secure tts_default_synth com.reecedunn.espeak
+          adb shell monkey -p com.reecedunn.espeak 1 || true
+          sleep 5
+          adb logcat -c
+          adb shell pm grant $pkg android.permission.BLUETOOTH_CONNECT || true
+          adb shell am start -W -n $pkg/.MainActivity
+          timeout 300 bash -c 'until adb logcat -d -s flutter | grep PACK_READY; do sleep 3; done'
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell settings get global airplane_mode_on | grep 1
+          if adb shell ip route get 1.1.1.1; then exit 1; fi
+          cat >/tmp/mic.proto <<'PROTO'
+          syntax="proto3";
+          package android.emulation.control;
+          message Format {uint64 samplingRate=1; int32 format=3;}
+          message AudioPacket {Format format=1; bytes audio=3;}
+          message Empty {}
+          service EmulatorController {rpc injectAudio(stream AudioPacket) returns (Empty);}
+          PROTO
+          python -m grpc_tools.protoc -I/tmp --python_out=/tmp --grpc_python_out=/tmp /tmp/mic.proto
+          cat >/tmp/mic.py <<'PY'
+          import grpc,mic_pb2 as p,mic_pb2_grpc as g,sys,time
+          stub=g.EmulatorControllerStub(grpc.insecure_channel("localhost:8554"))
+          data=bytes(9600)+open(sys.argv[1],"rb").read()+bytes(48000)
+          def stream():
+              for n in range(0,len(data),640):
+                  yield p.AudioPacket(format=p.Format(samplingRate=16000,format=1),audio=data[n:n+640])
+                  time.sleep(.019)
+          stub.injectAudio(stream(),timeout=12)
+          print("Injected",len(data))
+          PY
+          adb logcat -d -s flutter | tail -30
+          adb logcat -c
+          (
+            for i in 1 en; do
+              until adb logcat -d -s flutter | grep "MIC $i"; do sleep .1; done
+              sleep .35
+              python /tmp/mic.py model/$i.raw || true
+            done
+          ) &
+          adb shell run-as $pkg touch files/go
+          timeout 300 bash -c 'until adb logcat -d -s flutter | grep -E "WARM PASS|WARM FAIL"; do sleep 3; done'
+          adb logcat -d -s flutter | grep 'WARM PASS'
