@@ -13,6 +13,29 @@ void main() {
     await initPrefs();
   });
 
+  test("Qwen 2.5 stays out of built-in and cached model lists", () async {
+    for (final provider in ModelProviderManager.modelProviders.values) {
+      for (final model in provider.models) {
+        expect(model.shownName, isNot(startsWith("Qwen 2.5")));
+      }
+    }
+    const provider = "ollama";
+    final previous = settings.getFetchedModels(provider);
+    addTearDown(() => settings.saveFetchedModels(provider, previous));
+    await settings.saveFetchedModels(provider, const [
+      ModelInfo("qwen2.5:latest", "Local"),
+      ModelInfo("Qwen/Qwen2.5-7B-Instruct", "Remote"),
+      ModelInfo("qwen/qwen-2.5-72b-instruct", "Instruct"),
+      ModelInfo("alias", "Qwen 2.5 32B"),
+      ModelInfo("qwen3:latest", "Qwen 3"),
+      ModelInfo("gemma3:4b", "Gemma 3"),
+    ]);
+    expect(ModelProviderManager.getModels(provider).map((m) => m.originName), [
+      "qwen3:latest",
+      "gemma3:4b",
+    ]);
+  });
+
   test("ModelProviderManager has updated default models for all providers", () {
     final openaiModels = ModelProviderManager.getModels("openai");
     expect(openaiModels.any((m) => m.originName == "gpt-6-astra"), isTrue);

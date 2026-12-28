@@ -599,7 +599,25 @@ class OpenAICompatibleProvider implements AIProvider {
   }
 }
 
+final _qwen25 = RegExp(
+  r"(?:^|[^a-z0-9])qwen[-_ ]?2[._-]5(?:$|[^a-z0-9])",
+  caseSensitive: false,
+);
+
+bool isConversationAiConfigured(String provider) {
+  if (!isAiProviderConfigured(provider)) return false;
+  final model = settings.getAiProviderConfig(provider)["model"];
+  return !_qwen25.hasMatch(model.toString());
+}
+
 class ModelProviderManager {
+  static List<ModelInfo> _available(List<ModelInfo> models) => models
+      .where(
+        (m) =>
+            !_qwen25.hasMatch(m.originName) && !_qwen25.hasMatch(m.shownName),
+      )
+      .toList();
+
   static const Map<String, ModelProvider> modelProviders = {
     "openai": ModelProvider(
       name: "openai",
@@ -711,7 +729,6 @@ class ModelProviderManager {
         ModelInfo("google/gemini-2.5-pro", "Gemini 2.5 Pro"),
         ModelInfo("openai/gpt-4o", "GPT-4o"),
         ModelInfo("meta-llama/llama-3.3-70b-instruct", "Llama 3.3 70B"),
-        ModelInfo("qwen/qwen-2.5-72b-instruct", "Qwen 2.5 72B"),
       ],
       allowCustomModel: true,
     ),
@@ -781,10 +798,6 @@ class ModelProviderManager {
       models: [
         ModelInfo("deepseek-ai/DeepSeek-R1", "DeepSeek R1"),
         ModelInfo("deepseek-ai/DeepSeek-V3", "DeepSeek V3"),
-        ModelInfo("Qwen/Qwen2.5-72B-Instruct", "Qwen 2.5 72B"),
-        ModelInfo("Qwen/Qwen2.5-32B-Instruct", "Qwen 2.5 32B"),
-        ModelInfo("Qwen/Qwen2.5-14B-Instruct", "Qwen 2.5 14B"),
-        ModelInfo("Qwen/Qwen2.5-7B-Instruct", "Qwen 2.5 7B"),
         ModelInfo("THUDM/glm-4-9b-chat", "GLM-4 9B Chat"),
         ModelInfo("meta-llama/Meta-Llama-3.1-70B-Instruct", "Llama 3.1 70B"),
         ModelInfo("meta-llama/Meta-Llama-3.1-8B-Instruct", "Llama 3.1 8B"),
@@ -798,10 +811,6 @@ class ModelProviderManager {
       models: [
         ModelInfo("deepseek-ai/DeepSeek-R1", "DeepSeek R1"),
         ModelInfo("deepseek-ai/DeepSeek-V3", "DeepSeek V3"),
-        ModelInfo("Qwen/Qwen2.5-72B-Instruct", "Qwen 2.5 72B"),
-        ModelInfo("Qwen/Qwen2.5-32B-Instruct", "Qwen 2.5 32B"),
-        ModelInfo("Qwen/Qwen2.5-14B-Instruct", "Qwen 2.5 14B"),
-        ModelInfo("Qwen/Qwen2.5-7B-Instruct", "Qwen 2.5 7B"),
         ModelInfo("THUDM/glm-4-9b-chat", "GLM-4 9B Chat"),
         ModelInfo("meta-llama/Meta-Llama-3.1-70B-Instruct", "Llama 3.1 70B"),
         ModelInfo("meta-llama/Meta-Llama-3.1-8B-Instruct", "Llama 3.1 8B"),
@@ -886,7 +895,6 @@ class ModelProviderManager {
       models: [
         ModelInfo("deepseek-r1:latest", "DeepSeek R1"),
         ModelInfo("llama3.3:latest", "Llama 3.3"),
-        ModelInfo("qwen2.5:latest", "Qwen 2.5"),
         ModelInfo("gemma2:latest", "Gemma 2"),
         ModelInfo("mistral:latest", "Mistral"),
       ],
@@ -899,7 +907,7 @@ class ModelProviderManager {
 
   static List<ModelInfo> getModels(String provider) {
     if (!supportsModelFetch(provider)) return modelProviders[provider]!.models;
-    final fetched = settings.getFetchedModels(provider);
+    final fetched = _available(settings.getFetchedModels(provider));
     if (fetched.isNotEmpty) {
       return fetched;
     }
@@ -964,6 +972,20 @@ class ModelProviderManager {
   }
 
   static Future<List<ModelInfo>> fetchModels({
+    required String provider,
+    required String apiKey,
+    String? customApiUrl,
+  }) async {
+    return _available(
+      await _fetchModels(
+        provider: provider,
+        apiKey: apiKey,
+        customApiUrl: customApiUrl,
+      ),
+    );
+  }
+
+  static Future<List<ModelInfo>> _fetchModels({
     required String provider,
     required String apiKey,
     String? customApiUrl,

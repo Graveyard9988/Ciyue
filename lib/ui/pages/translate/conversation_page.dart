@@ -19,7 +19,7 @@ import "package:ciyue/models/dictionary_lookup.dart" show DictionaryType;
 import "package:ciyue/services/lookup_keys.dart" show normalizePersonalHeadword;
 import "package:ciyue/services/conversation_translation.dart";
 import "package:ciyue/repositories/settings.dart" show settings;
-import "package:ciyue/services/ai.dart" show AI, isAiProviderConfigured;
+import "package:ciyue/services/ai.dart" show AI, isConversationAiConfigured;
 import "package:ciyue/ui/core/custom_context_menu.dart" show LookupMenuItem;
 import "package:ciyue/services/bergamot/pack_panel.dart";
 import "package:ciyue/services/offline_translator.dart";
@@ -328,7 +328,7 @@ class _ConversationPageState extends State<ConversationPage>
           ? null
           : (prompt) {
               if (settings.aiProvider != selected ||
-                  !isAiProviderConfigured(selected)) {
+                  !isConversationAiConfigured(selected)) {
                 throw StateError("AI configuration changed");
               }
               final config = settings.getAiProviderConfig(selected);
@@ -391,7 +391,7 @@ class _ConversationPageState extends State<ConversationPage>
 
   Widget preferences(AppLocalizations l) {
     final selected = settings.aiProvider;
-    final ready = isAiProviderConfigured(selected);
+    final ready = isConversationAiConfigured(selected);
     return Column(
       children: [
         ExpansionTile(
