@@ -55,6 +55,7 @@ jobs:
           }
           Future<void> input(Finder scope,String value)async{
            final el=find.descendant(of:scope,matching:find.byType(EditableText));
+           for(int i=0;i<12 && el.evaluate().isEmpty;i++){await driver.drag(find.byType(ListView).first,const Offset(0,-260));await delay();}
            await Scrollable.ensureVisible(el.evaluate().first,alignment:0.45);await delay(900);
            final state=(el.evaluate().first as StatefulElement).state as EditableTextState;
            state.updateEditingValue(TextEditingValue(text:value,selection:TextSelection.collapsed(offset:value.length)));
@@ -163,6 +164,7 @@ jobs:
            await until(()=>settings.ttsEngine=='org.woheller69.ttsengine.ciyue.stable','engine',45);
            await delay(2500);
            print("UI_ENGINE ${settings.ttsEngine} ${ttsLanguages.take(18)}");
+           if(!ttsLanguages.contains("fa") || !ttsLanguages.contains("en"))throw StateError("Missing migrated voices");
            for(final tag in ['en','fa']){
              final passage=tag=='fa'?'این یک آزمایش صدای فارسی است. امروز صبح با دوستم به کتابخانه رفتم و چند صفحه از کتاب تازه را خواندم. پایان آزمایش فارسی.':'This is a test of the English voice. This morning I walked to the library with my friend and read several pages of a new book. End of the English test.';
              await input(find.byType(TTSSpeechControls),passage);
