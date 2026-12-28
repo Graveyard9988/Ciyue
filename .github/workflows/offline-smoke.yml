@@ -1,4 +1,4 @@
-name: Verify Ciyue voice replacement ea024ad0
+name: Verify Ciyue voice replacement 95001b91
 on:
   push:
     branches: [ci/994-integrated-voice]
@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ea024ad0564d78611358aabeb65feb1e08a1a9c0
+          ref: 95001b9155dd9c9108c0b30c3cedb81f3bcea803
           fetch-depth: 0
           submodules: recursive
       - uses: actions/checkout@v7
