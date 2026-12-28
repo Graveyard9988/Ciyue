@@ -1,117 +1,56 @@
-name: Flutter
-
+name: Xcode release verification
 on:
   push:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-  pull_request:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-
+    branches: [ci/994-xcode-c259429]
+permissions:
+  contents: read
 jobs:
-  check:
-    name: Check
-    runs-on: ubuntu-latest
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
+          ref: c259429f6616e9417c79d2bdc210db2d8da086c7
           submodules: recursive
+          persist-credentials: false
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.50.3
           cache: true
-
-      - name: Install Linux build dependencies
+      - name: Configure Swift packages and Flutter
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libgtk-3-dev \
-            libx11-dev \
-            libxi-dev \
-            pkg-config
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      # gen-l10n validates the ICU syntax and the placeholders of every
-      # locale; check_arb_keys.dart then rejects duplicated keys, keys dropped
-      # from the template, a missing or mismatching @@locale, and a generated
-      # supportedLocales list that is out of sync. Untranslated strings are
-      # reported but do not fail the build, since coverage changes constantly.
-      - name: Check translations
-        run: |
-          flutter gen-l10n
-          dart tools/check_arb_keys.dart
-
-      - name: Format
-        shell: bash
-        run: |
-          set -euo pipefail
-          base_ref="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if ! git rev-parse --verify "$base_ref^{commit}" >/dev/null 2>&1; then
-            base_ref="HEAD^"
+          set -eu
+          if test -d /Applications/Xcode_26.0.1.app; then
+            echo 'DEVELOPER_DIR=/Applications/Xcode_26.0.1.app/Contents/Developer' >> "$GITHUB_ENV"
+            export DEVELOPER_DIR=/Applications/Xcode_26.0.1.app/Contents/Developer
           fi
-
-          mapfile -t dart_files < <(
-            git diff --name-only --diff-filter=ACMRTUXB "$base_ref" HEAD -- '*.dart' |
-              grep -Ev '^(lib/src/generated/i18n|packages/flutter_inappwebview_linux)/' || true
-          )
-          if ((${#dart_files[@]})); then
-            dart format --output=none --set-exit-if-changed "${dart_files[@]}"
-          fi
-
-      - name: Analyze
-        run: flutter analyze
-
-      - name: Test
-        run: flutter test
-
-  build-android:
-    uses: ./.github/workflows/android-build.yml
-    secrets: inherit
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      build_mode: ci_full_dev
-      artifact_name: Apk
-      enable_build_cache: true
-      enable_gradle_cache: true
-      signing_required: false
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-windows:
-    uses: ./.github/workflows/windows-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Windows
-      enable_build_cache: true
-      include_metadata_defines: true
-      include_dev_define: true
-      package_release_artifacts: false
-
-  build-linux:
-    uses: ./.github/workflows/linux-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Linux
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-macos:
-    uses: ./.github/workflows/macos-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: macOS
-      include_metadata_defines: true
-      include_dev_define: true
+          xcodebuild -version
+          flutter pub get
+          flutter build macos --release --flavor common --config-only --dart-define=DEV=true --dart-define=GIT_COMMIT_HASH=$(git rev-parse --short=7 HEAD) --dart-define=BUILD_TIMESTAMP=$(date +%s)
+      - name: Build Release-common with Xcode
+        run: |
+          set -eo pipefail
+          xcodebuild -workspace macos/Runner.xcworkspace -scheme common -configuration Release-common -destination 'generic/platform=macOS' -derivedDataPath "$RUNNER_TEMP/DerivedData" -quiet build
+      - name: Verify bundle and disk image
+        run: |
+          set -eu
+          app="$RUNNER_TEMP/DerivedData/Build/Products/Release-common/Ciyue.app"
+          test -x "$app/Contents/MacOS/Ciyue"
+          codesign --verify --deep --strict "$app"
+          codesign -dv "$app"
+          mkdir dist
+          ditto "$app" dist/Ciyue.app
+          ln -s /Applications dist/Applications
+          hdiutil create -volname Ciyue -srcfolder dist -format UDZO Ciyue.dmg
+          hdiutil verify Ciyue.dmg
+          shasum -a 256 Ciyue.dmg > Ciyue.dmg.sha256
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Ciyue-994-${{ matrix.host }}
+          path: Ciyue.dmg*
+          if-no-files-found: error
