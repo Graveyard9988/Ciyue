@@ -55,7 +55,7 @@ def main():
             with server.accept()[0] as client:
                 client.settimeout(90)
                 if not secrets.compare_digest(client.makefile("rb").readline(66), (nonce+"\n").encode()):return
-                with client.makefile("wb") as output, zipfile.ZipFile(output,"w") as z:
+                with client.makefile("wb") as output, zipfile.ZipFile(output,"w",compression=zipfile.ZIP_DEFLATED,compresslevel=1) as z:
                     for name in [*files,"manifest.json"]:z.write(backup/name,name)
         worker=threading.Thread(target=send,daemon=True)
         worker.start()
