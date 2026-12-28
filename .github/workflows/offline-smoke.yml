@@ -1,4 +1,4 @@
-name: Verify Ciyue voice replacement d4dddacf
+name: Verify Ciyue voice replacement ea024ad0
 on:
   push:
     branches: [ci/994-integrated-voice]
@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: d4dddacfa640f4af3fe8549b2edcda022b23dbee
+          ref: ea024ad0564d78611358aabeb65feb1e08a1a9c0
           fetch-depth: 0
           submodules: recursive
       - uses: actions/checkout@v7
