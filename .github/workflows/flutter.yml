@@ -41,8 +41,8 @@ jobs:
                       refs[key]=names[name]
                       print('FLEURS',key,name,refs[key])
                       i+=1
-                      if i==50:break
-              assert i==50
+                      if i==230:break
+              assert i==230
           json.dump(refs,open('/tmp/ref.json','w'))
           PY
       - name: Verify speech archives
@@ -65,19 +65,25 @@ jobs:
             rm -rf "/tmp/$dir" /tmp/model.tbz
           done
           du -sh *
-          curl -fsSL https://api.github.com/repos/k2-fsa/sherpa-onnx/releases/tags/asr-models | jq -r '.assets[].name' | grep -i shenava || true
+          big=sherpa-onnx-nemo-ctc-fa-shenava-koochik-v1.0-non-streaming-2026-06-26
+          curl -fsSL --retry 4 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$big.tar.bz2 -o /tmp/full.tbz
+          sha256sum /tmp/full.tbz
+          tar xjf /tmp/full.tbz
+          ls -lah $big
           /tmp/venv/bin/python - <<'PY'
           import sherpa_onnx as s,numpy as np,json,glob
           for language in ['fa']:
-              d=glob.glob('sherpa-onnx-*'+('shenava' if language=='fa' else 'small')+'*')[0]
+              d=glob.glob('*shenava*int8*')[0]
               common=dict(tokens=d+'/tokens.txt',num_threads=3)
               r=s.OfflineRecognizer.from_nemo_ctc(model=d+'/model.int8.onnx',**common) if language=='fa' else s.OfflineRecognizer.from_whisper(encoder=d+'/encoder.int8.onnx',decoder=d+'/decoder.int8.onnx',language='en',**common)
-              for i in range(50):
+              full=s.OfflineRecognizer.from_nemo_ctc(model=glob.glob('*shenava*/model.onnx')[0],**common)
+              for i in range(50,230):
                   key=language+str(i)
                   a=np.fromfile('/tmp/'+key+'.raw',dtype=np.int16).astype(np.float32)/32768
-                  for rate in [16000,15000,17000,15500,16500]:
-                      st=r.create_stream()
-                      st.accept_waveform(rate,a)
-                      r.decode_stream(st)
+                  for rate in [16000,15000,32000]:
+                      rec=full if rate==32000 else r
+                      st=rec.create_stream()
+                      st.accept_waveform(min(rate,16000),a)
+                      rec.decode_stream(st)
                       print('READ',key,rate,st.result.text,flush=True)
           PY
