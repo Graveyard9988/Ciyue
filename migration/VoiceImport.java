@@ -22,6 +22,9 @@ public final class VoiceImport extends Instrumentation {
     }
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
+        new Thread(() -> restore(args)).start();
+    }
+    private void restore(Bundle args) {
         Bundle result = new Bundle();
         try {
             File root = getTargetContext().getExternalFilesDir(null);
