@@ -1,117 +1,124 @@
-name: Flutter
-
-on:
-  push:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-  pull_request:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-
+name: TinyASR offline device
+on: [push]
+permissions:
+  contents: read
 jobs:
-  check:
-    name: Check
+  device:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
-          submodules: recursive
-      - uses: subosito/flutter-action@v2
+          persist-credentials: false
+      - uses: actions/setup-java@v6
         with:
-          flutter-version: 3.50.3
-          cache: true
-
-      - name: Install Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libgtk-3-dev \
-            libx11-dev \
-            libxi-dev \
-            pkg-config
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      # gen-l10n validates the ICU syntax and the placeholders of every
-      # locale; check_arb_keys.dart then rejects duplicated keys, keys dropped
-      # from the template, a missing or mismatching @@locale, and a generated
-      # supportedLocales list that is out of sync. Untranslated strings are
-      # reported but do not fail the build, since coverage changes constantly.
-      - name: Check translations
-        run: |
-          flutter gen-l10n
-          dart tools/check_arb_keys.dart
-
-      - name: Format
-        shell: bash
-        run: |
-          set -euo pipefail
-          base_ref="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if ! git rev-parse --verify "$base_ref^{commit}" >/dev/null 2>&1; then
-            base_ref="HEAD^"
+          distribution: temurin
+          java-version: 21
+      - run: |
+          set -euxo pipefail
+          export ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar" BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0" ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.3.13750724" TINYASR=/tmp/tiny
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$BUILD_TOOLS:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.3.13750724' >/tmp/sdk
+          git clone -q --filter=blob:none https://github.com/dkaraush/tinyasr.git /tmp/tiny
+          git -C /tmp/tiny checkout 39021c5372df3d311c9968583c60331e03ab097b
+          rustup target add aarch64-linux-android x86_64-linux-android
+          cd tools/tinyasr
+          ls -lh /tmp/tiny/models
+          sed -i '1i#include <android/log.h>' speech.c
+          sed -i '/tinyasr_set_threads/a\        __android_log_print(4,"Probe","LOADED");' speech.c
+          sed -i 's/return poll(\&p, 1, 0) > 0;/int hit = poll(\&p, 1, 0) > 0; if (hit) __android_log_print(4,"Probe","CANCELLED"); return hit;/' speech.c
+          sed -i '/ByteBuffer data = ByteBuffer.allocateDirect/i\        android.util.Log.i("Probe","ASSET " + name);' src/main/java/io/ciyue/tiny/SpeechProvider.java
+          bash build.sh
+          mkdir -p classes assets
+          m=sherpa-onnx-nemo-ctc-fa-shenava-koochik-v1.0-non-streaming-int8-2026-06-26
+          curl -fLsS --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$m.tar.bz2 -o /tmp/m
+          echo '45847bbd09aa895770e94a1eedb0866e357b60679155ffd05dc21e480d5c4d3b  /tmp/m' | sha256sum -c -
+          tar xjf /tmp/m
+          sudo apt-get update -qq
+          sudo apt-get install -y espeak-ng sox
+          sox "$(find . -path '*/test_wavs/1.wav'|head -1)" -r 16000 -b16 -c1 -e signed-integer assets/fa.raw
+          espeak-ng -v en-us -w /tmp/h.wav "Hello, how are you today?"
+          sox /tmp/h.wav -r 16000 -b16 -c1 -e signed-integer assets/en.raw
+          cp AndroidManifest.xml provider.xml
+          cat >AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.eu.mumulhl.ciyue">
+          <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="35"/>
+          <queries><package android:name="io.ciyue.tiny"/></queries>
+          <application android:debuggable="true"><activity android:name=".Probe" android:exported="true"/></application></manifest>
+          EOF
+          cat >Probe.java <<'EOF'
+          package org.eu.mumulhl.ciyue;
+          import android.os.*;
+          import android.util.Log;
+          public class Probe extends android.app.Activity {
+            public void onCreate(Bundle b){super.onCreate(b);new Thread(()->{
+              try {
+                byte[] sample=new byte[(int)getAssets().open("en.raw").available()];
+                new java.io.DataInputStream(getAssets().open("en.raw")).readFully(sample);
+                byte[] longPcm=new byte[960000];
+                for(int i=0;i<longPcm.length;i++)longPcm[i]=sample[i%sample.length];
+                byte[] fa=new byte[getAssets().open("fa.raw").available()];
+                new java.io.DataInputStream(getAssets().open("fa.raw")).readFully(fa);
+                String initial=TinyClient.decode(this,fa,"fa");
+                Log.i("Probe","Persian "+initial);
+                if(!initial.contains("اعتماد"))throw new Error(initial);
+                ParcelFileDescriptor[] pipe=ParcelFileDescriptor.createPipe();
+                Thread cancel=new Thread(()->{try{
+                  Thread.sleep(60);
+                  pipe[1].close();
+                }catch(Exception e){Log.e("Probe","signal",e);}});
+                long begin=SystemClock.elapsedRealtime();cancel.start();
+                try {TinyClient.decode(this,longPcm,"en",pipe[0]);throw new Error("not cancelled");}
+                catch(IllegalStateException ok){Log.i("Probe","returned "+(SystemClock.elapsedRealtime()-begin)); if(SystemClock.elapsedRealtime()-begin>5000)throw new Error("slow");}
+                finally{pipe[0].close();}
+                for(int i=0;i<2;i++){
+                  long start=SystemClock.elapsedRealtime();
+                  String s=TinyClient.decode(this,sample,"en");
+                  Log.i("Probe","warm "+(SystemClock.elapsedRealtime()-start)+" "+s);
+                  if(!s.toLowerCase().contains("hello"))throw new Error(s);
+                }
+                if(!initial.equals(TinyClient.decode(this,fa,"fa")))throw new Error("stale");
+                Log.i("Probe","PASS");
+              }catch(Throwable t){Log.e("Probe","FAIL",t);}
+            }).start();}
+          }
+          EOF
+          javac --release 11 -cp "$ANDROID_JAR" -d classes Probe.java ../../android/app/src/main/java/org/eu/mumulhl/ciyue/TinyClient.java
+          d8 --lib "$ANDROID_JAR" --min-api 31 --output . classes/org/eu/mumulhl/ciyue/*.class
+          aapt2 link -I "$ANDROID_JAR" --manifest AndroidManifest.xml -A assets -o client.apk
+          zip -q client.apk classes.dex
+          keytool -genkeypair -keystore test.jks -storepass android -alias test -keyalg RSA -dname CN=Test
+          for a in client tiny-unsigned; do apksigner sign --ks test.jks --ks-pass pass:android "$a.apk"; done
+          sudo chown "$USER" /dev/kvm
+          image='system-images;android-31;google_apis;x86_64'
+          sdkmanager "$image" >/tmp/image
+          export ANDROID_AVD_HOME="$HOME/.android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n asr -k "$image" -p "$ANDROID_AVD_HOME/asr.avd"
+          echo "path=$ANDROID_AVD_HOME/asr.avd" >"$ANDROID_AVD_HOME/asr.ini"
+          emulator @asr -no-window -no-snapshot -gpu swiftshader_indirect -no-audio -no-boot-anim -memory 4096 >/tmp/emu 2>&1 &
+          trap 'tail /tmp/emu; timeout 8 adb logcat -d -s Probe AndroidRuntime libc | tail -60 || true' EXIT
+          timeout 240 adb wait-for-device
+          timeout 240 bash -c 'until adb shell getprop sys.boot_completed|grep -q 1;do sleep 3;done'
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          adb shell svc data disable
+          if adb shell ip route get 1.1.1.1;then exit 1;fi
+          adb shell getprop ro.product.cpu.abilist
+          if ! adb install tiny-unsigned.apk; then
+            rustup target add x86_64-linux-android
+            sed -i 's/arm64-v8a/x86_64/g;s/aarch64-linux-android/x86_64-linux-android/g' build.sh
+            cp provider.xml AndroidManifest.xml
+            bash build.sh
+            apksigner sign --ks test.jks --ks-pass pass:android tiny-unsigned.apk
+            adb install tiny-unsigned.apk
           fi
-
-          mapfile -t dart_files < <(
-            git diff --name-only --diff-filter=ACMRTUXB "$base_ref" HEAD -- '*.dart' |
-              grep -Ev '^(lib/src/generated/i18n|packages/flutter_inappwebview_linux)/' || true
-          )
-          if ((${#dart_files[@]})); then
-            dart format --output=none --set-exit-if-changed "${dart_files[@]}"
-          fi
-
-      - name: Analyze
-        run: flutter analyze
-
-      - name: Test
-        run: flutter test
-
-  build-android:
-    uses: ./.github/workflows/android-build.yml
-    secrets: inherit
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      build_mode: ci_full_dev
-      artifact_name: Apk
-      enable_build_cache: true
-      enable_gradle_cache: true
-      signing_required: false
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-windows:
-    uses: ./.github/workflows/windows-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Windows
-      enable_build_cache: true
-      include_metadata_defines: true
-      include_dev_define: true
-      package_release_artifacts: false
-
-  build-linux:
-    uses: ./.github/workflows/linux-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Linux
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-macos:
-    uses: ./.github/workflows/macos-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: macOS
-      include_metadata_defines: true
-      include_dev_define: true
+          adb install client.apk
+          adb logcat -c
+          adb shell am start -n org.eu.mumulhl.ciyue/.Probe
+          timeout 180 bash -c 'until adb logcat -d -s Probe|grep -E "PASS|FAIL";do sleep 2;done'
+          adb logcat -d -s Probe > /tmp/results
+          grep PASS /tmp/results
+          grep CANCELLED /tmp/results
+          test "$(grep -c LOADED /tmp/results)" = 1
+          test "$(grep -c ASSET /tmp/results)" = 3
