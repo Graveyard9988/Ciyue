@@ -14,9 +14,9 @@ jobs:
       matrix:
         include:
           - pr: 989
-            commit: 3587a99911f023bb89243285d47e6580e871732d
+            commit: b23247e8ed277b27f27bc2e4a826c97afae5cdb4
           - pr: 992
-            commit: 7504240d2a0684d0852578e065ce6568d30d84a5
+            commit: f1c5330a2e67fcbdc3110a69b7d4b56b53881cfd
     steps:
       - uses: actions/checkout@v7
         with:
@@ -40,6 +40,7 @@ jobs:
           import 'dart:convert';
           import 'dart:async';
           import 'package:flutter/material.dart';
+          import 'package:flutter/services.dart' show rootBundle;
           import 'core/app_router.dart' show navigatorKey;
           import 'ui/pages/translate/conversation_page.dart';
           import 'services/image_ocr.dart';
@@ -53,8 +54,8 @@ jobs:
               final dynamic state=key.currentState!;
               print('LIVE defaults ${state.persian} ${state.whisper} ${state.modelRoot}');
               if(!state.persian || state.whisper.toString()!='SpeechModel.small')throw StateError('missing defaults');
-              state.select(SpeechModel.shenavaFull,true);
-              if(state.persianModel!=SpeechModel.shenavaFull)throw StateError('wrong model');
+              state.select(SpeechModel.shenava,true);
+              if(state.persianModel!=SpeechModel.shenava)throw StateError('wrong model');
               for(final id in ['fa0','fa1','fa2','fa180','fa181','fa182','fa183','fa184']){
                 final lang=id.substring(0,2);
                 state.fields[lang].clear();
@@ -63,10 +64,10 @@ jobs:
                 print('LIVE result $id ${state.fields[lang].text}');
                 await Future.delayed(const Duration(seconds:3));
               }
-              state.select(SpeechModel.shenavaFull,false);
+              state.select(SpeechModel.shenava,false);
               await Future.delayed(const Duration(seconds:2));
               for (final size in [SpeechModel.shenava,SpeechModel.shenavaFull]){
-              final session=SpeechSession();
+              final session=SpeechSession(loadLexicon:() async=>Uint8List.sublistView(await rootBundle.load('assets/third_party/hazm/words.gz')));
               final path=state.modelDir(size) as String;
               for(final i in [0,1,2,7,35,for(int n=180;n<228;n++)n]){
                 final bytes=await File('$root/fa$i.raw').readAsBytes();
@@ -83,7 +84,7 @@ jobs:
           sed -i '1iimport "probe.dart" as diagnostics;' lib/main.dart
           sed -i '0,/WidgetsFlutterBinding.ensureInitialized();/s//&\n  unawaited(Future<void>.delayed(const Duration(seconds: 12), diagnostics.probe));/' lib/main.dart
           sed -i '/final pcm = Int16List.view/a\        print("LIVE captured "+pcm.length.toString());' lib/ui/pages/translate/conversation_page.dart
-          sed -i '/final r = model.getResult(st);/a\    if (persian) print("LIVE raw "+r.text.trim());' lib/services/whisper.dart
+          sed -i '/final primary = read(16000);/a\    if (persian) print("LIVE raw "+primary.text);' lib/services/whisper.dart
           flutter pub get
           flutter build apk --debug --flavor common --target-platform android-x64
       - uses: actions/upload-artifact@v7
@@ -108,7 +109,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: 3587a99911f023bb89243285d47e6580e871732d
+          ref: b23247e8ed277b27f27bc2e4a826c97afae5cdb4
           persist-credentials: false
       - name: Prepare FLEURS recordings and PP-OCRv6
         run: |
@@ -139,7 +140,7 @@ jobs:
                       blob=tar.extractfile(member).read()
                       if i in [0,1,2,7,35] or i>=180:
                           subprocess.run(['sox','-t','wav','-','-r','16000','-c','1','-b','16','-e','signed-integer',key+'.raw','gain','-n','-3','pad','0.35','1.1'],input=blob,check=True)
-                      if i<3 or 180<=i<=184: subprocess.run(['sox','-t','wav','-','-r','44100','-c','1','-b','16','-e','signed-integer','/tmp/'+key+'.raw','gain','-n','-3','pad','0.35','1.1'],input=blob,check=True)
+                      if i<3 or 180<=i<=184: subprocess.run(['sox','-t','wav','-','-r','44100','-c','1','-b','16','-e','signed-integer','/tmp/'+key+'.raw','gain','-n','-3','pad','0.5','2.1'],input=blob,check=True)
                       refs[key]=names[name]
                       print('FLEURS',key,name,refs[key])
                       i+=1
@@ -243,7 +244,7 @@ jobs:
                   assert key in ['fa0','fa1','fa2','fa180','fa181','fa182','fa183','fa184']
                   audio=open('/tmp/'+key+'.raw','rb').read()
                   time.sleep(2.0)
-                  try: send(feed(audio),timeout=33,metadata=(('authorization','Bearer '+token),))
+                  try: send(feed(audio),timeout=46,metadata=(('authorization','Bearer '+token),))
                   except grpc.RpcError as e: print(e.code())
           PY
           adb logcat -c
@@ -251,5 +252,6 @@ jobs:
           timeout 2350 /tmp/venv/bin/python -u /tmp/inject.py
           adb logcat -d -s flutter >/tmp/results
           grep -q 'LIVE finished' /tmp/results
+          grep -q 'LIVE result fa183 .*پاریسی\|LIVE result fa183 .*ادبی' /tmp/results
           test "$(grep -c 'LIVE file ' /tmp/results)" = 106
           test "$(grep -Ec 'LIVE result fa[0-9]+ [^ ]' /tmp/results)" = 8
