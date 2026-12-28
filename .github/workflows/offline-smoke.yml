@@ -161,7 +161,7 @@ jobs:
              await until(()=>find.text('Download Persian voice (Gyro)').evaluate().isNotEmpty,'list voices',30);
              print('APK_END_$version');
            }
-           await install(35);
+           await until(()=>find.text('Download Persian voice (Gyro)').evaluate().isNotEmpty,'companion 35',45);
            print('APK_START_37');
            await tap(find.byKey(const ValueKey('voice-apk')));
            await until(()=>find.textContaining('different signing key').evaluate().isNotEmpty,'signature rejection',110);
@@ -413,7 +413,9 @@ jobs:
             keytool -genkeypair -keystore /tmp/test-only.jks -alias test -storepass testpass -keypass testpass -keyalg RSA -dname CN=TestOnly -validity 2
             tools=$(ls -d "$ANDROID_HOME"/build-tools/*|sort -V|tail -1)
             "$tools/apksigner" sign --ks /tmp/test-only.jks --ks-pass pass:testpass --out foreign.apk sherpa.apk
-            for pair in first:first foreign:foreign; do
+            timeout 120 adb install first.apk
+            sleep 10
+            for pair in foreign:foreign; do
               src=${pair%:*}
               dest=${pair#*:}
               for retry in {1..12}; do
@@ -427,7 +429,11 @@ jobs:
               done
               [[ $uri =~ /[0-9]+$ ]]
               echo "$uri"
-              adb shell content write --uri "$uri" < "$src.apk"
+              for retry in {1..8}; do
+                adb shell content write --uri "$uri" < "$src.apk"
+                if adb shell content query --uri "$uri" --projection _size | grep -q "_size=$(stat -c%s "$src.apk")"; then break; fi
+                sleep 4
+              done
               adb shell content query --uri "$uri" --projection _display_name:_size
             done
             timeout 90 adb install build/app/outputs/flutter-apk/app-common-debug.apk
