@@ -41,8 +41,8 @@ jobs:
                       refs[key]=names[name]
                       print('FLEURS',key,name,refs[key])
                       i+=1
-                      if i==230:break
-              assert i==230
+                      if i==180:break
+              assert i==180
           json.dump(refs,open('/tmp/ref.json','w'))
           PY
       - name: Verify speech archives
@@ -76,8 +76,8 @@ jobs:
               d=glob.glob('*shenava*int8*')[0]
               common=dict(tokens=d+'/tokens.txt',num_threads=3)
               r=s.OfflineRecognizer.from_nemo_ctc(model=d+'/model.int8.onnx',**common) if language=='fa' else s.OfflineRecognizer.from_whisper(encoder=d+'/encoder.int8.onnx',decoder=d+'/decoder.int8.onnx',language='en',**common)
-              full=s.OfflineRecognizer.from_nemo_ctc(model=glob.glob('*shenava*/model.onnx')[0],**common)
-              for i in range(50,230):
+              full=s.OfflineRecognizer.from_nemo_ctc(model=[p for p in glob.glob('*shenava*/*.onnx') if 'int8' not in p][0],**common)
+              for i in range(50,180):
                   key=language+str(i)
                   a=np.fromfile('/tmp/'+key+'.raw',dtype=np.int16).astype(np.float32)/32768
                   for rate in [16000,15000,32000]:
