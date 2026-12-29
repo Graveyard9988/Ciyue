@@ -26,6 +26,10 @@ jobs:
           dart tools/check_arb_keys.dart
           dart format --output=show test/tiny_install_test.dart integration_test/tiny_android_test.dart lib/services/tinytranslate/packs.dart
           flutter test test/tiny_install_test.dart test/tinytranslate_test.dart
+      - run: |
+          python -m pip install playwright
+          python -m playwright install chromium
+          python tools/test_tiny_worker.py
       - run: sudo chmod 666 /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
