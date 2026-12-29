@@ -16,11 +16,11 @@ void main() {
           await store.install(code, CancelToken(), (_) {});
         }
         await store.activate(true);
-        final result = await translateLocally([
-          "Hello",
-          "",
-          "Hello\n\nGoodbye",
-        ], "en", "fa");
+        final result = await translateLocally(
+          ["Hello", "", "Hello\n\nGoodbye"],
+          "en",
+          "fa",
+        );
         expect(result, hasLength(3));
         expect(result.first, matches(RegExp("[آ-ی]")));
         expect(result[1], isEmpty);

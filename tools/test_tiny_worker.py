@@ -1,6 +1,8 @@
 """Run with Python, Playwright and Chromium. No network or model download."""
 import gzip
 import shutil
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -14,7 +16,7 @@ WebAssembly.instantiate = async bytes => {
   const heap = new Uint8Array(memory.buffer);
   let address = 32, word, iteration;
   function check(p,n,key) {
-    if (heap[p] !== 31 || heap[p+1] !== 139 || heap[p+4] !== key)
+    if (n !== 1 || heap[p] !== key)
       throw Error('wrong compressed asset ' + key);
   }
   return {instance:{exports:{
@@ -44,23 +46,29 @@ WebAssembly.instantiate = async bytes => {
 assets = {'/': '<script src="/local.js"></script>',
           '/local.js': fixture + script, '/tinytranslate.wasm': b'*'}
 for i, key in enumerate(['core', 'en', 'en_in', 'fa', 'fa_out'], 1):
-    assets['/' + key + '.ttpack.gz'] = gzip.compress(key.encode(), mtime=i)
+    assets['/' + key + '.ttpack.gz'] = gzip.compress(bytes([i]))
 
 
-def serve(route):
-    path = route.request.url.removeprefix('http://127.0.0.1/')
-    mime = 'text/javascript' if path == 'local.js' else (
-        'text/html' if not path else 'application/octet-stream')
-    body = assets.get('/' + path)
-    route.fulfill(status=404 if body is None else 200,
-                  body=body or b'', content_type=mime)
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = assets.get(self.path)
+        if body is None:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        mime = {'/': 'text/html', '/local.js': 'application/javascript'}
+        self.send_header('Content-Type', mime.get(self.path, 'application/octet-stream'))
+        if self.path.endswith('.gz'):
+            self.send_header('Content-Encoding', 'gzip')
+        self.end_headers()
+        self.wfile.write(body.encode() if isinstance(body, str) else body)
 
 
-with sync_playwright() as pw:
+with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, sync_playwright() as pw:
+    Thread(target=server.serve_forever, daemon=True).start()
     browser = pw.chromium.launch(executable_path=shutil.which('chromium'))
     page = browser.new_page()
-    page.context.route('**/*', serve)
-    page.goto('http://127.0.0.1/')
+    page.goto(f'http://127.0.0.1:{server.server_port}/')
     page.evaluate("""() => {
       window.stopped = 0;
       const stop = Worker.prototype.terminate;
@@ -75,4 +83,5 @@ with sync_playwright() as pw:
     assert 'Missing model component' in error, error
     assert page.evaluate('stopped') == 2
     browser.close()
+    server.shutdown()
     print('PASS: compressed assets, cumulative output, batch order, whitespace, cleanup')
