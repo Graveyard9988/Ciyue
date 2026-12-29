@@ -47,6 +47,6 @@ python -m http.server 8976 --bind 127.0.0.1 &
 pid=$!
 sleep 1
 adb shell am start -n test.tiny/.Main
-sleep 25
+sleep 15
 adb logcat -d -s TinyTest:I chromium:E
 kill "$pid"
