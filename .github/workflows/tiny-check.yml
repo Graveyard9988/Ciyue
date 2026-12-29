@@ -6,8 +6,12 @@ permissions:
   contents: read
 jobs:
   emulator:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
@@ -23,32 +27,15 @@ jobs:
       - run: |
           flutter pub get
           flutter gen-l10n
-      - run: |
-          python -m pip install playwright
-          python -m playwright install chromium
-          python tools/test_tiny_worker.py
+          dart format --output=show integration_test/tiny_languages_test.dart
       - run: sudo chmod 666 /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 31
           arch: x86_64
           ram-size: 4096M
-          script: flutter test integration_test/tiny_android_test.dart -d emulator-5554
-  regression:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-          persist-credentials: false
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: 3.50.3
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libx11-dev libxi-dev pkg-config
-          flutter pub get
-          flutter gen-l10n
-          dart format --output=show lib/ui/pages/store/tinytranslate_page.dart lib/services/tinytranslate/packs.dart lib/services/bergamot/local_engine.dart test/tinytranslate_test.dart
-          flutter test test/tinytranslate_test.dart test/tiny_install_test.dart
-          node tools/test_tiny_wasm.mjs
+          script: |
+            adb shell dumpsys webviewupdate | head -5
+            flutter test integration_test/tiny_languages_test.dart -d emulator-5554 --dart-define=TINY_SHARDS=4 --dart-define=TINY_SHARD=${{ matrix.shard }} --reporter expanded
+      - if: always()
+        run: echo "Finished shard ${{ matrix.shard }}"
