@@ -34,7 +34,6 @@ void main(){
  files.add(XFile(f.path));
  }
  await installPairs(['fa-en'],CancelToken(),(a,b){},imports:files);
- final pre=await c.invokeMethod<String>("speak",{"language":"en-US","local":true,"text":"Offline speech test"});print("PREVOICE $pre");
  final out=(await translateLocally([text],'fa','en')).single;
  print('TRANSLATION $out');
  expect(out,contains(RegExp('[A-Za-z]')));

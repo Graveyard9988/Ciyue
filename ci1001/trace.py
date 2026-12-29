@@ -5,10 +5,13 @@ open(p,'w').write(s)
 s=open(p).read().replace('await response.addStream(assets[key]!.openRead());','''if (key == "translator-worker.js") {
             response.write((await assets[key]!.readAsString()).replaceFirst("message: error.message,", "message: String(error)+' '+String(error.stack),"));
           } else {
-            response.contentLength = await assets[key]!.length();
+            
             await response.addStream(assets[key]!.openRead());
           }''')
 open(p,'w').write(s)
 p='lib/services/bergamot/bergamot_script.dart'
 s=open(p).read().replace('Error(data.error.message)','Error(name+" "+JSON.stringify(data.error))')
 open(p,'w').write(s)
+p="lib/services/bergamot/local_engine.dart"
+s=open(p).read().replace('          } else {\n            \n            await response.addStream','          } else {\n            await response.addStream')
+open(p,"w").write(s)
