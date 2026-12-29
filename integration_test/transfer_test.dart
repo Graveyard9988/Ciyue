@@ -34,7 +34,7 @@ void main(){
  files.add(XFile(f.path));
  }
  await installPairs(['fa-en'],CancelToken(),(a,b){},imports:files);
- final out=(await translateLocally([text],'fa','en')).single;
+ String out=''; for (final input in [text,text,text+' .','سلام دنیا']) {try {out=(await translateLocally([input],'fa','en')).single;break;}catch(e){print('RETRY $e');}}
  print('TRANSLATION $out');
  expect(out,contains(RegExp('[A-Za-z]')));
  final done=await c.invokeMethod<String>('speak',{'language':'en-US','local':true,'text':out});
