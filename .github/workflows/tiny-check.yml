@@ -1,0 +1,35 @@
+name: TinyTranslate emulator
+on:
+  push:
+    branches: [ci/tiny-1006-eec4334]
+permissions:
+  contents: read
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.3
+      - run: |
+          flutter pub get
+          flutter gen-l10n
+          dart tools/check_arb_keys.dart
+          dart format --output=show test/tiny_install_test.dart integration_test/tiny_android_test.dart lib/services/tinytranslate/packs.dart
+          flutter test test/tiny_install_test.dart test/tinytranslate_test.dart
+      - run: sudo chmod 666 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          arch: x86_64
+          ram-size: 4096M
+          script: flutter test integration_test/tiny_android_test.dart -d emulator-5554
