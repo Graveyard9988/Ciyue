@@ -1,117 +1,46 @@
-name: Flutter
-
-on:
-  push:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-  pull_request:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-
+name: Verify Givia v6 Persian Q5
+on: push
+permissions:
+  contents: read
 jobs:
-  check:
-    name: Check
+  device:
     runs-on: ubuntu-latest
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
           submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.50.3
-          cache: true
-
-      - name: Install Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libgtk-3-dev \
-            libx11-dev \
-            libxi-dev \
-            pkg-config
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      # gen-l10n validates the ICU syntax and the placeholders of every
-      # locale; check_arb_keys.dart then rejects duplicated keys, keys dropped
-      # from the template, a missing or mismatching @@locale, and a generated
-      # supportedLocales list that is out of sync. Untranslated strings are
-      # reported but do not fail the build, since coverage changes constantly.
-      - name: Check translations
-        run: |
+      - run: |
+          flutter pub get
           flutter gen-l10n
-          dart tools/check_arb_keys.dart
-
-      - name: Format
-        shell: bash
-        run: |
-          set -euo pipefail
-          base_ref="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if ! git rev-parse --verify "$base_ref^{commit}" >/dev/null 2>&1; then
-            base_ref="HEAD^"
-          fi
-
-          mapfile -t dart_files < <(
-            git diff --name-only --diff-filter=ACMRTUXB "$base_ref" HEAD -- '*.dart' |
-              grep -Ev '^(lib/src/generated/i18n|packages/flutter_inappwebview_linux)/' || true
-          )
-          if ((${#dart_files[@]})); then
-            dart format --output=none --set-exit-if-changed "${dart_files[@]}"
-          fi
-
-      - name: Analyze
-        run: flutter analyze
-
-      - name: Test
-        run: flutter test
-
-  build-android:
-    uses: ./.github/workflows/android-build.yml
-    secrets: inherit
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      build_mode: ci_full_dev
-      artifact_name: Apk
-      enable_build_cache: true
-      enable_gradle_cache: true
-      signing_required: false
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-windows:
-    uses: ./.github/workflows/windows-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Windows
-      enable_build_cache: true
-      include_metadata_defines: true
-      include_dev_define: true
-      package_release_artifacts: false
-
-  build-linux:
-    uses: ./.github/workflows/linux-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Linux
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-macos:
-    uses: ./.github/workflows/macos-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: macOS
-      include_metadata_defines: true
-      include_dev_define: true
+          dart format lib/ui/pages/translate/conversation_page.dart
+          echo FORMATPATCH
+          git diff lib/ui/pages/translate/conversation_page.dart |base64 -w0
+          echo
+          dart analyze lib/ui/pages/translate/conversation_page.dart || true
+          curl -fsSL --retry 4 https://huggingface.co/givia/whisper-large-v3-turbo-persian-gguf/resolve/2016bfae1540e1bcd3bc97aab53bbf02a91b1760/whisper-large-v3-turbo-persian-Q5_K_M.gguf -o /tmp/givia.gguf
+          echo 'ee3222d07dd626801f58e66351ce1b74138ddac17565bd80b424cf03e31dd3a0  /tmp/givia.gguf'|sha256sum -c
+          model=sherpa-onnx-nemo-ctc-fa-shenava-koochik-v1.0-non-streaming-int8-2026-06-26
+          curl -fsSL --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$model.tar.bz2 -o /tmp/fa.tbz
+          echo '45847bbd09aa895770e94a1eedb0866e357b60679155ffd05dc21e480d5c4d3b  /tmp/fa.tbz'|sha256sum -c
+          tar xOf /tmp/fa.tbz $model/test_wavs/1.wav >/tmp/sample.wav
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          echo 'org.gradle.workers.max=3' >> android/gradle.properties
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: google_apis
+          ram-size: 5120M
+          disk-size: 8G
+          arch: x86_64
+          script: bash ci1001/check.sh

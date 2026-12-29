@@ -1,0 +1,11 @@
+set -euo pipefail
+for f in givia.gguf sample.wav;do
+ adb push "/tmp/$f" /sdcard/Download/
+ adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/$f
+done
+adb shell svc wifi disable
+adb shell svc data disable
+python3 -u ci1001/pick.py &
+pid=$!
+trap 'kill $pid || :; adb logcat -d |grep -Ei "transcribe|givia|Fatal signal|AndroidRuntime|OutOfMemory|ggml" |tail -65' EXIT
+flutter test integration_test/givia_test.dart --flavor common -d emulator-5554 --timeout 40m
