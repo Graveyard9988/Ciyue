@@ -15,6 +15,7 @@ import "package:ciyue/repositories/settings.dart";
 import "package:ciyue/services/audio.dart";
 import "package:ciyue/services/hunspell.dart";
 import "package:ciyue/services/mdd_reader_pool.dart";
+import "package:ciyue/services/ocr_characters.dart";
 import "package:ciyue/services/screen_ocr_preferences.dart";
 import "package:ciyue/viewModels/audio.dart";
 import "package:dict_reader/dict_reader.dart";
@@ -22,7 +23,6 @@ import "package:dio/dio.dart";
 import "package:drift/drift.dart";
 import "package:path/path.dart" as p;
 import "package:path_provider/path_provider.dart";
-import "package:yaml/yaml.dart";
 
 typedef StoreDownloadProgressCallback = void Function(
   int receivedBytes,
@@ -1083,7 +1083,7 @@ class StoreService {
     }).toList();
     for (final candidate in yamlFiles) {
       try {
-        final parsed = _ocrCharactersFromInferenceYaml(
+        final parsed = ocrCharactersFromInferenceYaml(
           await candidate.readAsString(),
         );
         if (parsed.isEmpty) continue;
@@ -1116,7 +1116,7 @@ class StoreService {
     // The native decoder indexes this list directly, and PaddleOCR appends a
     // blank entry for the CTC blank token.
     await File(p.join(targetDir.path, "keys.txt"))
-        .writeAsString("${characters.join("\n")}\n \n");
+        .writeAsString(ocrKeys(characters));
     await _writeOcrModelManifest(
       File(p.join(targetDir.path, ocrModelManifestFileName)),
       _OcrModelManifest(
@@ -1147,18 +1147,6 @@ class StoreService {
       await source.copy(destination.path);
       await source.delete();
     }
-  }
-
-  static List<String> _ocrCharactersFromInferenceYaml(String content) {
-    final document = loadYaml(content);
-    if (document is! Map) return const [];
-    final postProcess = document["PostProcess"];
-    if (postProcess is! Map) return const [];
-    final characters = postProcess["character_dict"];
-    if (characters is! List) return const [];
-    return characters
-        .map((character) => character?.toString() ?? "")
-        .toList(growable: false);
   }
 
   /// Installs an OCR model from a directory the user picked (a plain folder or
@@ -1340,7 +1328,7 @@ class StoreService {
       await package.recognition.copy(p.join(targetDir.path, "rec.onnx"));
       await package.inferenceYaml.copy(p.join(targetDir.path, "inference.yml"));
       await File(p.join(targetDir.path, "keys.txt"))
-          .writeAsString("${package.characters.join("\n")}\n \n");
+          .writeAsString(ocrKeys(package.characters));
       await _writeOcrModelManifest(
         File(p.join(targetDir.path, ocrModelManifestFileName)),
         _OcrModelManifest(
@@ -1395,7 +1383,7 @@ class StoreService {
     }).toList();
     for (final candidate in yamlFiles) {
       try {
-        final parsed = _ocrCharactersFromInferenceYaml(
+        final parsed = ocrCharactersFromInferenceYaml(
           await candidate.readAsString(),
         );
         if (parsed.isEmpty) continue;

@@ -395,7 +395,8 @@ class _OcrSettingsSectionState extends State<OcrSettingsSection> {
   int _modelsRevision = 0;
   int _refreshSequence = 0;
   ScreenOcrScript _script = ScreenOcrScript.auto;
-  List<ScreenOcrModelSelection> _activeModels = const [];
+  List<ScreenOcrModelSelection>? _activeModels;
+  bool _modelsReadFailed = false;
 
   @override
   void initState() {
@@ -413,7 +414,8 @@ class _OcrSettingsSectionState extends State<OcrSettingsSection> {
         _script = script;
         _scriptLoaded = true;
       }
-      if (activeModels != null && revision == _modelsRevision) {
+      if (revision == _modelsRevision) {
+        _modelsReadFailed = activeModels == null;
         _activeModels = activeModels;
       }
     });
@@ -461,12 +463,15 @@ class _OcrSettingsSectionState extends State<OcrSettingsSection> {
   Future<void> _refreshModels() async {
     final sequence = ++_refreshSequence;
     final activeModels = await _readActiveModels();
-    if (!mounted || activeModels == null || sequence != _refreshSequence) {
+    if (!mounted || sequence != _refreshSequence) {
       return;
     }
     setState(() {
-      _modelsRevision++;
-      _activeModels = activeModels;
+      _modelsReadFailed = activeModels == null;
+      if (activeModels != null) {
+        _modelsRevision++;
+        _activeModels = activeModels;
+      }
     });
   }
 
@@ -518,17 +523,28 @@ class _OcrSettingsSectionState extends State<OcrSettingsSection> {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                _activeModels.isEmpty
-                    ? locale.screenOcrModelMissing
-                    : _activeModels
-                          .map(
-                            (model) =>
-                                model.name.isNotEmpty ? model.name : model.id,
-                          )
-                          .where((name) => name.isNotEmpty)
-                          .join(", "),
-              ),
+              if (_activeModels == null)
+                if (_modelsReadFailed)
+                  IconButton(
+                    tooltip: MaterialLocalizations.of(context)
+                        .refreshIndicatorSemanticLabel,
+                    onPressed: _refreshModels,
+                    icon: const Icon(Icons.refresh),
+                  )
+                else
+                  const LinearProgressIndicator()
+              else
+                Text(
+                  _activeModels!.isEmpty
+                      ? locale.screenOcrModelMissing
+                      : _activeModels!
+                            .map(
+                              (model) =>
+                                  model.name.isNotEmpty ? model.name : model.id,
+                            )
+                            .where((name) => name.isNotEmpty)
+                            .join(", "),
+                ),
               const SizedBox(height: 4),
               TextButton(
                 style: TextButton.styleFrom(
