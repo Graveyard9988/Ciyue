@@ -13,5 +13,5 @@ adb shell svc wifi disable
 adb shell svc data disable
 python -u ci1001/pick.py &
 pid=$!
-trap 'kill $pid || :; adb logcat -d -s AndroidRuntime TinyASR TextToSpeech | tail -40' EXIT
+trap 'kill $pid || :; adb logcat -d -s AndroidRuntime TinyASR TextToSpeech chromium | tail -40' EXIT
 flutter test integration_test/transfer_test.dart --flavor common -d emulator-5554 --timeout 8m
