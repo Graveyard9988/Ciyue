@@ -3,7 +3,7 @@ on:
   push:
     branches: [ci/verify-mac-994-c259429]
 permissions:
-  contents: read
+  contents: write
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -13,7 +13,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release download ciyue-994-c259429
+          gh api "repos/$GH_REPO/releases" | jq -er '.[] | select(.tag_name=="ciyue-994-c259429" and .draft==true and .target_commitish=="c259429f6616e9417c79d2bdc210db2d8da086c7")' >draft.json
+          jq -e '(.assets|length)==2' draft.json
+          for file in Ciyue-c259429.dmg SHA256SUMS; do
+            id=$(jq -er --arg n "$file" '.assets[]|select(.name==$n)|.id' draft.json)
+            gh api "repos/$GH_REPO/releases/assets/$id" -H 'Accept: application/octet-stream' >"$file"
+          done
+          sha256sum -c SHA256SUMS
           echo '23df03eda1e4bc18f3932ce1aff7a1a9b9b3297ebfdd8fb87bd9352c4d764792  Ciyue-c259429.dmg' | sha256sum -c -
       - name: Inspect filesystem without executing bundled files
         run: |
