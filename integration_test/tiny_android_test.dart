@@ -26,6 +26,8 @@ void main() {
         expect(result[1], isEmpty);
         expect(result.last, startsWith("${result.first}\n\n"));
         expect(result.last.split("\n").last, isNotEmpty);
+        final reverse = await translateLocally(["سلام"], "fa", "en");
+        expect(reverse.single, matches(RegExp("[A-Za-z]")));
       } finally {
         if (await root.exists()) await root.delete(recursive: true);
       }
