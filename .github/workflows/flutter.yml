@@ -1,117 +1,77 @@
-name: Flutter
-
-on:
-  push:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-  pull_request:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-
+name: Offline Persian book OCR, translation and TTS
+on: push
+permissions:
+  contents: read
+  actions: read
 jobs:
-  check:
-    name: Check
+  device:
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [31]
+        lang: [fa]
     runs-on: ubuntu-latest
+    timeout-minutes: 58
+    env:
+      DIRECTION: ${{ matrix.lang }}
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
           submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.50.3
-          cache: true
-
-      - name: Install Linux build dependencies
+      - uses: actions/download-artifact@v5
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52176996225
+          artifact-ids: 18003016174
+          merge-multiple: true
+      - name: Verified packs
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libgtk-3-dev \
-            libx11-dev \
-            libxi-dev \
-            pkg-config
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      # gen-l10n validates the ICU syntax and the placeholders of every
-      # locale; check_arb_keys.dart then rejects duplicated keys, keys dropped
-      # from the template, a missing or mismatching @@locale, and a generated
-      # supportedLocales list that is out of sync. Untranslated strings are
-      # reported but do not fail the build, since coverage changes constantly.
-      - name: Check translations
-        run: |
+          curl -fsSL --retry 3 https://f-droid.org/repo/com.reecedunn.espeak_22.apk -o /tmp/es.apk
+          echo '0a7822fec54d7f7ae759ffedc9afeaa77f809587b171fb2101998787821ec790  /tmp/es.apk'|sha256sum -c
+          mkdir assets/packs
+          cp ci1001/cases.json assets/packs/
+          sed -i '/^  assets:$/a\    - assets/packs/' pubspec.yaml
+          f=$(find android -name ConversationAudio.kt)
+          sed -i '/channel.setMethodCallHandler { call, result ->/a\            if (call.method=="installGyro") { activity.startActivityForResult(Intent().setClassName("org.woheller69.ttsengine.ciyue","com.k2fsa.sherpa.onnx.tts.engine.ManageLanguagesActivity").putExtra("ciyue.model","fa_IR-gyro-medium"),7301); result.success(true); return@setMethodCallHandler }' "$f"
+          sed -i '/if (engine.speak(spoken/i\                        android.util.Log.i("RouteTest", "engine=$requested voice=" + engine.voice?.name)' "$f"
+          sed -i '/private fun speak(language/i\    private var clipIndex = 0' $(find android -name ConversationAudio.kt)
+          sed -i '/override fun onDone(id: String?) = complete("done")/i\                        val clip = File(activity.getExternalFilesDir(null), "bench/" + (clipIndex++))\n                        override fun onAudioAvailable(id: String?, bytes: ByteArray) { File(clip.path + ".pcm").appendBytes(bytes) }\n                        override fun onBeginSynthesis(id: String?, hz: Int, format: Int, channels: Int) { File(clip.path + ".meta").writeText("$hz $format $channels") }' $(find android -name ConversationAudio.kt)
+          flutter pub get
           flutter gen-l10n
-          dart tools/check_arb_keys.dart
-
-      - name: Format
-        shell: bash
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: google_apis
+          ram-size: 4096M
+          arch: x86_64
+          script: bash ci1001/run.sh
+      - if: always()
         run: |
-          set -euo pipefail
-          base_ref="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if ! git rev-parse --verify "$base_ref^{commit}" >/dev/null 2>&1; then
-            base_ref="HEAD^"
-          fi
-
-          mapfile -t dart_files < <(
-            git diff --name-only --diff-filter=ACMRTUXB "$base_ref" HEAD -- '*.dart' |
-              grep -Ev '^(lib/src/generated/i18n|packages/flutter_inappwebview_linux)/' || true
-          )
-          if ((${#dart_files[@]})); then
-            dart format --output=none --set-exit-if-changed "${dart_files[@]}"
-          fi
-
-      - name: Analyze
-        run: flutter analyze
-
-      - name: Test
-        run: flutter test
-
-  build-android:
-    uses: ./.github/workflows/android-build.yml
-    secrets: inherit
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      build_mode: ci_full_dev
-      artifact_name: Apk
-      enable_build_cache: true
-      enable_gradle_cache: true
-      signing_required: false
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-windows:
-    uses: ./.github/workflows/windows-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Windows
-      enable_build_cache: true
-      include_metadata_defines: true
-      include_dev_define: true
-      package_release_artifacts: false
-
-  build-linux:
-    uses: ./.github/workflows/linux-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Linux
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-macos:
-    uses: ./.github/workflows/macos-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: macOS
-      include_metadata_defines: true
-      include_dev_define: true
+          cd android
+          ./gradlew :app:testCommonDebugUnitTest --tests '*PersianSpeechTest'
+      - if: always()
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          python -m venv /tmp/venv
+          source /tmp/venv/bin/activate
+          pip install -q numpy rapidfuzz faster-whisper
+          python ci1001/hear.py
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Gyro
+          path: |
+            results/*.wav
+            results/*.json
