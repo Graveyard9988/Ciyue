@@ -1,5 +1,6 @@
 set -euxo pipefail
 adb shell getprop ro.product.cpu.abilist
+adb shell dumpsys webviewupdate | head -15
 adb install /tmp/tiny.apk
 adb install /tmp/es.apk
 adb shell settings put secure tts_default_synth com.reecedunn.espeak

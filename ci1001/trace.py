@@ -2,3 +2,13 @@ p='lib/services/bergamot/local_engine.dart'
 s=open(p).read().replace('    onLoadStop:', '    onConsoleMessage: (_, m) => print("CONSOLE ${m.message}"),\n    onLoadStop:').replace('      final values = answer?.value;', '''      print("BRIDGE ${answer?.error} ${answer?.value.runtimeType} ${answer?.value}");
       final values = answer?.value;''').replace('return await window.runModel(source, target, sentences, files);','try {return await window.runModel(source, target, sentences, files);} catch(e){return String(e)+String(e.stack);}')
 open(p,'w').write(s)
+s=open(p).read().replace('await response.addStream(assets[key]!.openRead());','''if (key == "translator-worker.js") {
+            response.write((await assets[key]!.readAsString()).replaceFirst("message: error.message,", "message: String(error)+' '+String(error.stack),"));
+          } else {
+            response.contentLength = await assets[key]!.length();
+            await response.addStream(assets[key]!.openRead());
+          }''')
+open(p,'w').write(s)
+p='lib/services/bergamot/bergamot_script.dart'
+s=open(p).read().replace('Error(data.error.message)','Error(name+" "+JSON.stringify(data.error))')
+open(p,'w').write(s)
