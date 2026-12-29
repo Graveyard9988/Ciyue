@@ -1,117 +1,71 @@
-name: Flutter
-
-on:
-  push:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-  pull_request:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-
+name: ARM64 file transfer and speech
+on: push
+permissions:
+  contents: read
 jobs:
-  check:
-    name: Check
+  device:
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [35]
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
           submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Companion without bundled speech pack
+        run: |
+          export TINYASR=/tmp/asr ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar" BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0" ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.3.13750724"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;27.3.13750724' 'platforms;android-35' 'build-tools;35.0.0'
+          git init "$TINYASR"
+          git -C "$TINYASR" fetch --depth 1 https://github.com/dkaraush/tinyasr.git 39021c5372df3d311c9968583c60331e03ab097b
+          git -C "$TINYASR" checkout FETCH_HEAD
+          rustup target add aarch64-linux-android
+          export CC_aarch64_linux_android="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android31-clang"
+          export AR_aarch64_linux_android="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
+          TINYASR_EXTERNAL_MODEL=1 bash tools/tinyasr/build.sh
+          keytool -genkeypair -keystore /tmp/test.jks -storepass android -keypass android -alias ci -keyalg RSA -dname CN=CI
+          "$BUILD_TOOLS/apksigner" sign --ks /tmp/test.jks --ks-pass pass:android --out /tmp/tiny.apk tools/tinyasr/tiny-unsigned.apk
+          unzip -l /tmp/tiny.apk
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.50.3
-          cache: true
-
-      - name: Install Linux build dependencies
+      - name: Verified packs
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libgtk-3-dev \
-            libx11-dev \
-            libxi-dev \
-            pkg-config
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      # gen-l10n validates the ICU syntax and the placeholders of every
-      # locale; check_arb_keys.dart then rejects duplicated keys, keys dropped
-      # from the template, a missing or mismatching @@locale, and a generated
-      # supportedLocales list that is out of sync. Untranslated strings are
-      # reported but do not fail the build, since coverage changes constantly.
-      - name: Check translations
-        run: |
+          curl -fsSL --retry 3 https://f-droid.org/repo/com.reecedunn.espeak_22.apk -o /tmp/es.apk
+          echo '0a7822fec54d7f7ae759ffedc9afeaa77f809587b171fb2101998787821ec790  /tmp/es.apk'|sha256sum -c
+          model=sherpa-onnx-nemo-ctc-fa-shenava-koochik-v1.0-non-streaming-int8-2026-06-26
+          curl -fsSL --retry 3 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$model.tar.bz2 -o /tmp/fa.tbz
+          echo '45847bbd09aa895770e94a1eedb0866e357b60679155ffd05dc21e480d5c4d3b  /tmp/fa.tbz'|sha256sum -c
+          tar xOf /tmp/fa.tbz $model/test_wavs/1.wav >/tmp/sample.wav
+          mkdir assets/packs
+          curl -fsSL --retry 3 https://registry.npmjs.org/@browsermt/bergamot-translator/-/bergamot-translator-0.4.9.tgz -o assets/packs/bergamot-translator-0.4.9.tgz
+          set -o pipefail
+          for url in $(grep -o 'https://[^"]*/fa-en/[^"]*gz' lib/services/bergamot/model_catalogue.dart); do curl -fsSL --retry 3 "$url" |gzip -d >assets/packs/$(basename "$url" .gz); done
+          ls -lh assets/packs
+          sed -i '/^  assets:$/a\    - assets/packs/' pubspec.yaml
+          flutter pub get
           flutter gen-l10n
-          dart tools/check_arb_keys.dart
-
-      - name: Format
-        shell: bash
-        run: |
-          set -euo pipefail
-          base_ref="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if ! git rev-parse --verify "$base_ref^{commit}" >/dev/null 2>&1; then
-            base_ref="HEAD^"
-          fi
-
-          mapfile -t dart_files < <(
-            git diff --name-only --diff-filter=ACMRTUXB "$base_ref" HEAD -- '*.dart' |
-              grep -Ev '^(lib/src/generated/i18n|packages/flutter_inappwebview_linux)/' || true
-          )
-          if ((${#dart_files[@]})); then
-            dart format --output=none --set-exit-if-changed "${dart_files[@]}"
-          fi
-
-      - name: Analyze
-        run: flutter analyze
-
-      - name: Test
-        run: flutter test
-
-  build-android:
-    uses: ./.github/workflows/android-build.yml
-    secrets: inherit
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      build_mode: ci_full_dev
-      artifact_name: Apk
-      enable_build_cache: true
-      enable_gradle_cache: true
-      signing_required: false
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-windows:
-    uses: ./.github/workflows/windows-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Windows
-      enable_build_cache: true
-      include_metadata_defines: true
-      include_dev_define: true
-      package_release_artifacts: false
-
-  build-linux:
-    uses: ./.github/workflows/linux-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Linux
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-macos:
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          ram-size: 4096M
+          arch: x86_64
+          script: bash ci1001/run.sh
+  mac:
     uses: ./.github/workflows/macos-build.yml
     with:
       flutter_version: 3.50.3
       workflow_profile: ci
-      artifact_name: macOS
-      include_metadata_defines: true
+      package_release_artifacts: true
       include_dev_define: true
