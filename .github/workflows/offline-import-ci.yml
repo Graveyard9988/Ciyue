@@ -1,0 +1,50 @@
+name: Offline import device tests
+on: push
+permissions:
+  contents: read
+jobs:
+  device:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.3
+      - uses: actions/setup-java@v6
+        with:
+          java-version: 21
+          distribution: temurin
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          flutter pub get
+          flutter gen-l10n
+          flutter build apk --debug --flavor common --target-platform android-x64
+      - run: |
+          mkdir -p android/app/src/androidTest/assets/offline
+          cd android/app/src/androidTest/assets/offline
+          curl -fsSL --retry 3 https://github.com/RezaRoustaei/khatkhan/releases/download/v1.0.0/khatkhan-k8.zip -o /tmp/k.zip
+          echo '16b9ded6dce81bab1cddeaad3a7e1ef5d237ffbf9c59daf416dd373f049c1a4e  /tmp/k.zip' | sha256sum -c
+          unzip -p /tmp/k.zip rec.onnx >rec.onnx
+          unzip -p /tmp/k.zip det/inference.onnx >det.onnx
+          unzip -p /tmp/k.zip rec.dict.txt >keys.txt
+          printf '\n \n' >>keys.txt
+          for n in 0003 0007; do curl -fsSL --retry 3 https://huggingface.co/datasets/RezaRoustaei/khatkhan-open-test/resolve/916bd70049ad8b6ec3d3f125af1a648d9a347e64/books/ahzab/$n.png -o $n.png; done
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/ggml-org/whisper.cpp/master/samples/jfk.wav -o speech.wav
+          echo '59dfb9a4acb36fe2a2affc14bacbee2920ff435cb13cc314a08c13f66ba7860e  speech.wav' | sha256sum -c
+          ffmpeg -loglevel error -f lavfi -i color=size=320x240 -i speech.wav -shortest -c:v libx264 -ar 44100 -ac 2 -c:a aac speech.mp4
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          arch: x86_64
+          script: |
+            cd android && ./gradlew :app:connectedCommonDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=org.eu.mumulhl.ciyue.OfflineImportTest
+            adb logcat -d -s OfflineImport
