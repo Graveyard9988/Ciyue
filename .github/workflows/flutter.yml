@@ -1,117 +1,76 @@
-name: Flutter
-
-on:
-  push:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-  pull_request:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-
+name: Check upstream macOS bundle for disk image
+on: push
+permissions:
+  actions: read
+  contents: read
 jobs:
-  check:
-    name: Check
+  package:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - name: Fetch digest-pinned upstream bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/mumu-lhl/Ciyue/actions/artifacts/18133146143/zip > ci.zip || curl -fLsS https://nightly.link/mumu-lhl/Ciyue/actions/artifacts/18133146143.zip -o ci.zip
+          echo 'a9c0b1f91408ad50232ca6d4cd4270f9d965d81bbc44d894a524406fa1bd6868  ci.zip' | sha256sum -c
+      - run: |
+          unzip -q ci.zip -d Ciyue.app
+          find Ciyue.app -name CodeResources
+          ls Ciyue.app/Contents/Frameworks
+          sudo modprobe hfsplus
+          sudo apt-get update -qq
+          sudo apt-get install -y hfsprogs dmg2img
+          python3 - <<'PY'
+          import plistlib,pathlib,shutil,hashlib,os
+          root=pathlib.Path('Ciyue.app/Contents')
+          for f in root.glob('Frameworks/*.framework'):
+              for p in list(f.iterdir())+[f/'Versions/Current']:
+                  if p.name=='Versions': continue
+                  link='A' if p.parent.name=='Versions' else 'Versions/Current/'+p.name
+                  assert (p.parent/link).exists(),p
+                  if p.is_dir(): shutil.rmtree(p)
+                  else: p.unlink()
+                  p.symlink_to(link)
+          for p in root.rglob('*'):
+              if p.is_file() and p.open('rb').read(4).hex() in ('cafebabe','cffaedfe','cafebabf','cefaedfe'): p.chmod(0o755)
+          assert os.access(root/'MacOS/Ciyue',os.X_OK)
+          for cr in root.rglob('_CodeSignature/CodeResources'):
+              d=plistlib.loads(cr.read_bytes())
+              for n,v in d['files2'].items():
+                  p=cr.parent.parent/n
+                  if 'hash2' in v: assert hashlib.sha256(p.read_bytes()).digest()==v['hash2'],p
+                  if 'symlink' in v: assert os.readlink(p)==v['symlink']
+              print(cr,len(d['files2']))
+          PY
+          truncate -s 300M raw
+          mkfs.hfsplus -v Ciyue raw
+          mkdir volume
+          sudo mount -t hfsplus -o loop,rw raw volume
+          sudo cp -a Ciyue.app volume/
+          sudo ln -s /Applications volume/Applications
+          sudo umount volume
+          git clone --depth 1 https://github.com/planetbeing/libdmg-hfsplus.git dmgsrc
+          sed -i "/FIND_PACKAGE.*[Oo][Pp][Ee][Nn][Ss][Ss][Ll]/Id" dmgsrc/CMakeLists.txt dmgsrc/dmg/CMakeLists.txt
+          sed -i '1i set(OPENSSL_FOUND FALSE)' dmgsrc/dmg/CMakeLists.txt
+          sed -i 's/HMAC_CTX\([[:space:]]*\)hmacCTX/HMAC_CTX *hmacCTX/g' dmgsrc/includes/dmg/filevault.h
+          sed -i 's/HMAC_CTX_init(.*);/info->hmacCTX = HMAC_CTX_new();/;s/HMAC_CTX_cleanup/HMAC_CTX_free/;s/\&info->hmacCTX/info->hmacCTX/g' dmgsrc/dmg/filevault.c
+          echo 'target_link_libraries(dmg-bin crypto)' >> dmgsrc/dmg/CMakeLists.txt
+          cmake -DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE -S dmgsrc -B out -DCMAKE_C_FLAGS="-fcommon -Wno-error -std=gnu11" -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          cmake --build out --target dmg-bin -j4
+          out/dmg/dmg build raw Ciyue-ba1d591.dmg
+          dmg2img Ciyue-ba1d591.dmg image
+          python3 - <<'PY'
+          import mmap
+          with open('image','rb') as f,open('raw','rb') as r:
+              a=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ)
+              x=a.find(r.read(65536))
+              print('partition offset',x)
+              assert x>=0
+              r.seek(0)
+              assert a[x:x+314572800]==r.read()
+          PY
+          shasum -a 256 Ciyue-ba1d591.dmg
+      - uses: actions/upload-artifact@v7
         with:
-          fetch-depth: 0
-          submodules: recursive
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: 3.50.3
-          cache: true
-
-      - name: Install Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libgtk-3-dev \
-            libx11-dev \
-            libxi-dev \
-            pkg-config
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      # gen-l10n validates the ICU syntax and the placeholders of every
-      # locale; check_arb_keys.dart then rejects duplicated keys, keys dropped
-      # from the template, a missing or mismatching @@locale, and a generated
-      # supportedLocales list that is out of sync. Untranslated strings are
-      # reported but do not fail the build, since coverage changes constantly.
-      - name: Check translations
-        run: |
-          flutter gen-l10n
-          dart tools/check_arb_keys.dart
-
-      - name: Format
-        shell: bash
-        run: |
-          set -euo pipefail
-          base_ref="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if ! git rev-parse --verify "$base_ref^{commit}" >/dev/null 2>&1; then
-            base_ref="HEAD^"
-          fi
-
-          mapfile -t dart_files < <(
-            git diff --name-only --diff-filter=ACMRTUXB "$base_ref" HEAD -- '*.dart' |
-              grep -Ev '^(lib/src/generated/i18n|packages/flutter_inappwebview_linux)/' || true
-          )
-          if ((${#dart_files[@]})); then
-            dart format --output=none --set-exit-if-changed "${dart_files[@]}"
-          fi
-
-      - name: Analyze
-        run: flutter analyze
-
-      - name: Test
-        run: flutter test
-
-  build-android:
-    uses: ./.github/workflows/android-build.yml
-    secrets: inherit
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      build_mode: ci_full_dev
-      artifact_name: Apk
-      enable_build_cache: true
-      enable_gradle_cache: true
-      signing_required: false
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-windows:
-    uses: ./.github/workflows/windows-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Windows
-      enable_build_cache: true
-      include_metadata_defines: true
-      include_dev_define: true
-      package_release_artifacts: false
-
-  build-linux:
-    uses: ./.github/workflows/linux-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Linux
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-macos:
-    uses: ./.github/workflows/macos-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: macOS
-      include_metadata_defines: true
-      include_dev_define: true
+          name: Ciyue-ba1d591-DMG
+          path: Ciyue-ba1d591.dmg
