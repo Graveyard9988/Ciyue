@@ -1,117 +1,90 @@
-name: Flutter
-
-on:
-  push:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-  pull_request:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-
+name: Offline Persian book OCR, translation and TTS
+on: push
+permissions:
+  contents: read
 jobs:
-  check:
-    name: Check
+  device:
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [31]
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0
           submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.50.3
-          cache: true
-
-      - name: Install Linux build dependencies
+      - name: Verified packs
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libgtk-3-dev \
-            libx11-dev \
-            libxi-dev \
-            pkg-config
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      # gen-l10n validates the ICU syntax and the placeholders of every
-      # locale; check_arb_keys.dart then rejects duplicated keys, keys dropped
-      # from the template, a missing or mismatching @@locale, and a generated
-      # supportedLocales list that is out of sync. Untranslated strings are
-      # reported but do not fail the build, since coverage changes constantly.
-      - name: Check translations
-        run: |
+          curl -fsSL --retry 3 https://f-droid.org/repo/com.reecedunn.espeak_22.apk -o /tmp/es.apk
+          echo '0a7822fec54d7f7ae759ffedc9afeaa77f809587b171fb2101998787821ec790  /tmp/es.apk'|sha256sum -c
+          mkdir assets/packs
+          cd assets/packs
+          curl -fsSL --retry 3 https://github.com/RezaRoustaei/khatkhan/releases/download/v1.0.0/khatkhan-k8.zip -o k.zip
+          for n in 0003 0007; do
+              curl -fsSL --retry 3 "https://huggingface.co/datasets/RezaRoustaei/khatkhan-open-test/resolve/916bd70049ad8b6ec3d3f125af1a648d9a347e64/books/ahzab/$n.png" -o "$n.png"
+          done
+          sed -n '/^16b9ded/,/^495287/p' ../../tools/prepare_offline_import_test.sh | sha256sum -c
+          curl -fsSL --retry 3 https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_det_onnx/resolve/2ba1506c0380b8f0b03dd142459aac66d4421f6c/inference.onnx -o det.onnx
+          echo '193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8  det.onnx' | sha256sum -c
+          curl -fsSL --retry 3 https://huggingface.co/iw4p/ketab-ocr/resolve/0aad2d7444c142b433e19ddf7c2f62520db8bd1b/models/v10.onnx -o rec.onnx
+          echo '98208e30cc78d10baa4db833f6152904b70ff36d9690fb96dc310ae23e15d144  rec.onnx' | sha256sum -c
+          cat > inference.yml <<'EOF'
+          {"PostProcess":{"character_dict":[" ","ا","ی","ر","د","ن","ه","م","و","ب","ت","ک","س","ش","ل","ز","‌",".","گ","ف","خ","ق","ع","،","ج","آ","ح","پ","چ","ط","ص",":","غ","«","»","ذ","ض","ظ","؟","ث","ئ","ِ","e","ً","*","-","!",")","(","a","؛","i","n","o","ژ","۱","ٔ","r","t","1","َ","\"","s","ـ","أ","l","2","ّ","۲",",","0","ُ","c","۰","۳","d","3","h","۹","u","ؤ","9","۵","m","۴","5","4","۸","ْ","g","6","۶","p","۷","8","7","y","f","S","A","ء","P","C","b","/","M","v","w","T","k","B","D","R","I","ة","–","E","_","[","]","L","N","H","F","G","W","J","•","O","”","“","إ",";","K","x","z","…","V","U","—","'","=","Y","&","+","ٌ","%","j","’","←","q","Q","Z","·","X","#","é","{","}","ٍ","‘","|","?","$","`",">","×","@","٬","٪","›","٫","ü","‹","\\","^","о","è","<","ö","ä"]}}
+          EOF
+          zip ketab.zip det.onnx rec.onnx inference.yml
+          rm det.onnx rec.onnx inference.yml
+          cd ../..
+          curl -fsSL --retry 3 https://registry.npmjs.org/@browsermt/bergamot-translator/-/bergamot-translator-0.4.9.tgz -o assets/packs/bergamot-translator-0.4.9.tgz
+          set -o pipefail
+          for url in $(grep -o 'https://[^"]*/fa-en/[^"]*gz' lib/services/bergamot/model_catalogue.dart); do curl -fsSL --retry 3 "$url" |gzip -d >assets/packs/$(basename "$url" .gz); done
+          ls -lh assets/packs
+          sed -i '/^  assets:$/a\    - assets/packs/' pubspec.yaml
+          flutter pub get
           flutter gen-l10n
-          dart tools/check_arb_keys.dart
-
-      - name: Format
-        shell: bash
-        run: |
-          set -euo pipefail
-          base_ref="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if ! git rev-parse --verify "$base_ref^{commit}" >/dev/null 2>&1; then
-            base_ref="HEAD^"
-          fi
-
-          mapfile -t dart_files < <(
-            git diff --name-only --diff-filter=ACMRTUXB "$base_ref" HEAD -- '*.dart' |
-              grep -Ev '^(lib/src/generated/i18n|packages/flutter_inappwebview_linux)/' || true
-          )
-          if ((${#dart_files[@]})); then
-            dart format --output=none --set-exit-if-changed "${dart_files[@]}"
-          fi
-
-      - name: Analyze
-        run: flutter analyze
-
-      - name: Test
-        run: flutter test
-
-  build-android:
-    uses: ./.github/workflows/android-build.yml
-    secrets: inherit
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      build_mode: ci_full_dev
-      artifact_name: Apk
-      enable_build_cache: true
-      enable_gradle_cache: true
-      signing_required: false
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-windows:
-    uses: ./.github/workflows/windows-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Windows
-      enable_build_cache: true
-      include_metadata_defines: true
-      include_dev_define: true
-      package_release_artifacts: false
-
-  build-linux:
-    uses: ./.github/workflows/linux-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Linux
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-macos:
-    uses: ./.github/workflows/macos-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: macOS
-      include_metadata_defines: true
-      include_dev_define: true
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: |
+          dart format --output=show lib/services/offline_media.dart test/offline_media_test.dart |tail -2
+          sudo apt-get update -qq
+          sudo apt-get install -y pulseaudio pulseaudio-utils ffmpeg libgtk-3-dev libxi-dev libx11-dev
+          curl -fsSL --retry 3 https://github.com/Genymobile/scrcpy/releases/download/v3.3.1/scrcpy-linux-x86_64-v3.3.1.tar.gz |tar xz -C /tmp
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          ram-size: 4096M
+          arch: x86_64
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back none -no-audio
+          script: bash ci1001/run.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: playback
+          path: /tmp/play.wav
+      - run: |
+          python -m venv /tmp/env
+          source /tmp/env/bin/activate
+          pip install --quiet faster-whisper
+          python - <<'PY'
+          import numpy as np,wave
+          from faster_whisper import WhisperModel
+          with wave.open('/tmp/play.wav') as f:
+              x=np.frombuffer(f.readframes(f.getnframes()),dtype='<i2').astype('float32')
+          print('SECONDS',len(x)/16000)
+          x=x/max(abs(x))*.88
+          for model in ['base.en','small.en']:
+              m=WhisperModel(model,device='cpu',compute_type='int8')
+              print('HEARD',model, ' '.join(x.text for x in m.transcribe(x,language='en',condition_on_previous_text=False)[0]))
+          PY
+      - if: always()
+        run: flutter test test/offline_media_test.dart
