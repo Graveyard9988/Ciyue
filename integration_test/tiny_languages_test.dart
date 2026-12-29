@@ -133,6 +133,10 @@ void main() {
                 debugPrintSynchronously(
                   "TINY_ROW ${jsonEncode([src, dst, timer.elapsedMilliseconds, result])}",
                 );
+                if (src == "th" &&
+                    !result.first.toLowerCase().contains("water")) {
+                  failures.add("Thai vowel normalization failed");
+                }
                 if (result.length != input.length ||
                     result.any((s) => s.trim().isEmpty || s.contains("�")) ||
                     listEquals(input, result)) {
