@@ -21,10 +21,12 @@ jobs:
         with:
           flutter-version: 3.50.3
       - run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libx11-dev libxi-dev pkg-config
           flutter pub get
           flutter gen-l10n
           dart tools/check_arb_keys.dart
-          dart format --output=show test/tiny_install_test.dart integration_test/tiny_android_test.dart lib/services/tinytranslate/packs.dart
+          dart format --output=show lib/ui/pages/store/tinytranslate_page.dart lib/services/bergamot/pack_panel.dart lib/ui/pages/store/store_page.dart test/tiny_install_test.dart integration_test/tiny_android_test.dart lib/services/tinytranslate/packs.dart
           flutter test test/tiny_install_test.dart test/tinytranslate_test.dart
       - run: |
           python -m pip install playwright
