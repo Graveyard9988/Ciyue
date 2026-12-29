@@ -21,25 +21,9 @@ jobs:
           done
           sha256sum -c SHA256SUMS
           echo '23df03eda1e4bc18f3932ce1aff7a1a9b9b3297ebfdd8fb87bd9352c4d764792  Ciyue-c259429.dmg' | sha256sum -c -
-      - name: Inspect filesystem without executing bundled files
+          jq -e '.author.login=="github-actions[bot]"' draft.json
+          gh api -X PATCH "repos/$GH_REPO/releases/$(jq -r .id draft.json)" -F draft=false -F prerelease=true -f make_latest=false --jq .html_url
+      - name: Verify anonymous download
         run: |
-          set -eu
-          tool=$(command -v 7zz || command -v 7z)
-          "$tool" l -slt *.dmg >listing
-          grep -E '^(Type|Method) = ' listing | sort -u | head
-          "$tool" x -y -oscan *.dmg >extract.log || tail -6 extract.log
-          python3 - <<'PY'
-          import pathlib as p,re,collections,os
-          files=[f for f in p.Path('scan').rglob('*') if not f.is_symlink() and f.is_file()]
-          print('CHECK files',len(files),'bytes',sum(f.stat().st_size for f in files))
-          markers=[b'Zone.Identifier',b'com.apple.quarantine',b'WhereFroms',b'kMDItemAuthors',b'Graveyard9988',b'@gmail.com',b'@outlook.com',b'@yahoo.com',b'@hotmail.com',b'@users.noreply.github.com']
-          paths=set()
-          for f in files+[p.Path('listing'),p.Path('Ciyue-c259429.dmg')]:
-              data=f.read_bytes()
-              for marker in markers:
-                  if marker.lower() in data.lower() or marker.decode().lower() in str(f).lower():
-                      print('CHECK marker',marker.decode(),f.suffix[:8],str(f).endswith('/MacOS/Ciyue'))
-              paths.update(re.findall(rb'(?i)(?:[a-z]:[\\/]Users[\\/]|/Users/|/home/)([a-zA-Z0-9_.-]{2,50})[\\/]',data))
-          print('CHECK unknown profile count',len(paths-{b'builder',b'runner',b'flutter',b'root',b'build',b'vagrant',b'username',b'example',b'user'}))
-          print('CHECK binary',sum(str(f).endswith('/Contents/MacOS/Ciyue') for f in files))
-          PY
+          curl -qfsSL --retry 4 --retry-all-errors --retry-delay 5 'https://github.com/Graveyard9988/Ciyue/releases/download/ciyue-994-c259429/Ciyue-c259429.dmg' -o anonymous.dmg
+          echo '23df03eda1e4bc18f3932ce1aff7a1a9b9b3297ebfdd8fb87bd9352c4d764792  anonymous.dmg' | sha256sum -c -
