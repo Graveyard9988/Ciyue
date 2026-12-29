@@ -1,4 +1,5 @@
 import "dart:convert";
+import "dart:io";
 
 import "package:ciyue/services/bergamot/local_engine.dart";
 import "package:ciyue/services/tinytranslate/catalogue.dart";
@@ -157,5 +158,5 @@ void main() {
         if (await root.exists()) await root.delete(recursive: true);
       }
     });
-  }, timeout: const Timeout(Duration(minutes: 40)));
+  }, skip: !Platform.isAndroid, timeout: const Timeout(Duration(minutes: 40)));
 }
