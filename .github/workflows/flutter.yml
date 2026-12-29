@@ -1,46 +1,39 @@
-name: Verify Ciyue disk image
+name: Check release metadata
 on:
   push:
     branches: [ci/verify-mac-994-c259429]
 permissions:
-  contents: write
+  contents: read
 jobs:
-  verify:
+  check:
     runs-on: ubuntu-latest
-    timeout-minutes: 12
     steps:
-      - name: Retrieve the build archive
-        env:
-          CM_TOKEN: ${{ secrets.CM_994_ONCE }}
-        run: |
-          set -eu
-          test -n "$CM_TOKEN"
-          url=https://api.codemagic.io/artifacts/c0c47fa6-fc68-4005-abf7-ea78a5e5411f/c1c2c7db-6913-4f8c-8b06-faa93805a4e3/Ciyue_1_artifacts.zip
-          link=$(curl -fsS --max-time 60 -H "x-auth-token: $CM_TOKEN" -H 'Content-Type: application/json' -d "{\"expiresAt\":$(($(date +%s)+600))}" "$url/public-url" | jq -er .url)
-          unset CM_TOKEN
-          echo "::add-mask::$link"
-          curl --proto '=https' -fsSL --retry 2 --max-time 180 "$link" -o archive.zip
-      - name: Match exactly one DMG against the original SHA256SUMS
-        run: |
-          python3 - <<'PY'
-          import zipfile, hashlib, re, pathlib
-          with zipfile.ZipFile("archive.zip") as z:
-              (dmg,) = [n for n in z.namelist() if n.endswith('.dmg')]
-              (manifest,) = [n for n in z.namelist() if n.split('/')[-1]=='SHA256SUMS']
-              name=dmg.split('/')[-1]
-              assert re.fullmatch(r'Ciyue-c259429[0-9a-f]*\.dmg', name)
-              expected,filename=z.read(manifest).decode().split()
-              data=z.read(dmg)
-              assert filename==name and hashlib.sha256(data).hexdigest()==expected
-              assert data[-512:-508]==b'koly'
-              pathlib.Path(name).write_bytes(data)
-              pathlib.Path('SHA256SUMS').write_text(expected+'  '+name+'\n')
-          PY
-          sha256sum -c SHA256SUMS
-          cat SHA256SUMS
-      - name: Stage verified bytes in a draft for privacy checks
+      - name: Read back the staged disk image
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create ciyue-994-c259429 --draft --prerelease --target c259429f6616e9417c79d2bdc210db2d8da086c7 --title "Ciyue for macOS · PR #994 · c259429" --notes "Test build from mumu-lhl/Ciyue#994 at c259429. Built with Flutter 3.50.3 and Xcode 26.0.1. Not notarized by Apple. Verify the download with shasum -a 256 -c SHA256SUMS." *.dmg SHA256SUMS
+          gh release download ciyue-994-c259429
+          echo '23df03eda1e4bc18f3932ce1aff7a1a9b9b3297ebfdd8fb87bd9352c4d764792  Ciyue-c259429.dmg' | sha256sum -c -
+      - name: Inspect filesystem without executing bundled files
+        run: |
+          set -eu
+          tool=$(command -v 7zz || command -v 7z)
+          "$tool" l -slt *.dmg >listing
+          grep -E '^(Type|Method) = ' listing | sort -u | head
+          "$tool" x -y -oscan *.dmg >extract.log || tail -6 extract.log
+          python3 - <<'PY'
+          import pathlib as p,re,collections,os
+          files=[f for f in p.Path('scan').rglob('*') if not f.is_symlink() and f.is_file()]
+          print('CHECK files',len(files),'bytes',sum(f.stat().st_size for f in files))
+          markers=[b'Zone.Identifier',b'com.apple.quarantine',b'WhereFroms',b'kMDItemAuthors',b'Graveyard9988',b'@gmail.com',b'@outlook.com',b'@yahoo.com',b'@hotmail.com',b'@users.noreply.github.com']
+          paths=set()
+          for f in files+[p.Path('listing'),p.Path('Ciyue-c259429.dmg')]:
+              data=f.read_bytes()
+              for marker in markers:
+                  if marker.lower() in data.lower() or marker.decode().lower() in str(f).lower():
+                      print('CHECK marker',marker.decode(),f.suffix[:8],str(f).endswith('/MacOS/Ciyue'))
+              paths.update(re.findall(rb'(?i)(?:[a-z]:[\\/]Users[\\/]|/Users/|/home/)([a-zA-Z0-9_.-]{2,50})[\\/]',data))
+          print('CHECK unknown profile count',len(paths-{b'builder',b'runner',b'flutter',b'root',b'build',b'vagrant',b'username',b'example',b'user'}))
+          print('CHECK binary',sum(str(f).endswith('/Contents/MacOS/Ciyue') for f in files))
+          PY
