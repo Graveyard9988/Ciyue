@@ -18,7 +18,7 @@ jobs:
       - name: Companion without bundled speech pack
         run: |
           export TINYASR=/tmp/asr ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar" BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0" ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.3.13750724"
-          sdkmanager 'ndk;27.3.13750724' 'platforms;android-35' 'build-tools;35.0.0'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;27.3.13750724' 'platforms;android-35' 'build-tools;35.0.0'
           git init "$TINYASR"
           git -C "$TINYASR" fetch --depth 1 https://github.com/dkaraush/tinyasr.git 39021c5372df3d311c9968583c60331e03ab097b
           git -C "$TINYASR" checkout FETCH_HEAD
