@@ -20,7 +20,7 @@ jobs:
           distribution: temurin
       - run: |
           sudo apt-get update -qq
-          sudo apt-get install -y ffmpeg
+          sudo apt-get install -y ffmpeg libgtk-3-dev libx11-dev libxi-dev pkg-config
           bash tools/prepare_offline_import_test.sh
           mkdir -p assets/offline
           cp android/app/src/androidTest/assets/offline/{0003.png,0007.png,det.onnx,rec.onnx,keys.txt} assets/offline/
