@@ -1,0 +1,86 @@
+name: Offline import device tests
+on: push
+permissions:
+  contents: read
+jobs:
+  device:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.3
+      - uses: actions/setup-java@v6
+        with:
+          java-version: 21
+          distribution: temurin
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          bash tools/prepare_offline_import_test.sh
+          mkdir -p assets/offline
+          cp android/app/src/androidTest/assets/offline/{0003.png,0007.png,det.onnx,rec.onnx,keys.txt} assets/offline/
+          model=sherpa-onnx-nemo-ctc-fa-shenava-koochik-v1.0-non-streaming-int8-2026-06-26
+          curl --retry 3 -fsSL https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$model.tar.bz2 -o /tmp/fa.tbz
+          echo '45847bbd09aa895770e94a1eedb0866e357b60679155ffd05dc21e480d5c4d3b  /tmp/fa.tbz' | sha256sum -c
+          tar xf /tmp/fa.tbz -C /tmp
+          cp /tmp/$model/{model.int8.onnx,tokens.txt} assets/offline/
+          ffmpeg -loglevel error -i /tmp/$model/test_wavs/1.wav -ac 1 -ar 16000 -f s16le assets/offline/speech.raw
+          sed -i '/^  assets:$/a\    - assets/offline/' pubspec.yaml
+          cat >integration_test/book_test.dart <<'DART'
+          import 'dart:io';
+          import 'dart:typed_data';
+          import 'package:flutter/services.dart';
+          import 'package:flutter_test/flutter_test.dart';
+          import 'package:integration_test/integration_test.dart';
+          import 'package:ciyue/services/offline_media.dart';
+          import 'package:ciyue/services/whisper.dart';
+          import 'package:ciyue/services/image_ocr.dart';
+          import 'package:ciyue/services/screen_ocr_preferences.dart';
+          
+          void main() {
+            IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+            testWidgets('local Persian book and recorded Persian speech', (tester) async {
+              final dir = await Directory.systemTemp.createTemp('offline-');
+              for(final name in ['rec.onnx','det.onnx','keys.txt','0003.png','0007.png','model.int8.onnx','tokens.txt','speech.raw']) {
+                final bytes = await rootBundle.load('assets/offline/$name');
+                await File('${dir.path}/$name').writeAsBytes(bytes.buffer.asUint8List(bytes.offsetInBytes,bytes.lengthInBytes));
+              }
+              final pcm=await File('${dir.path}/speech.raw').readAsBytes();
+              final decoder=LectureDecoder(dir.path,'fa',true);
+              try {
+                final window=speechWindows(pcm,shenava:true).single;
+                final transcript=await decoder.decode(Int16List.view(window.data.buffer,window.data.offsetInBytes,window.data.length~/2));
+                print('Shenava $transcript');
+                expect(transcript,contains('اعتماد'));
+              } finally {decoder.close();}
+              for(final k8 in [false,true]) {
+                if(k8) await ScreenOcrPreferences().writeActiveModel(ScreenOcrModelSelection(id:'test-k8',name:'K8',directory:dir.path,scripts:['persian']));
+                for(final page in ['0003','0007']) {
+                  final t=Stopwatch()..start();
+                  final result=await ImageOcr.recognize('${dir.path}/$page.png');
+                  print('K8=$k8 page=$page ms=${t.elapsedMilliseconds} words=${result.tokens.length} ${result.text.takeForLog()}');
+                  expect(result.tokens,isNotEmpty);
+                  expect(result.text,contains(RegExp('[آ-ی]')));
+                }
+              }
+            },timeout:const Timeout(Duration(minutes:8)));
+          }
+          extension on String {String takeForLog()=>length<160?this:substring(0,160);}
+          DART
+          flutter pub get
+          flutter gen-l10n
+          flutter test test/offline_media_test.dart
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          arch: x86_64
+          script: |
+            flutter test integration_test/book_test.dart --flavor common -d emulator-5554 --timeout 15m
