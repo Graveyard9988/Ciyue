@@ -50,5 +50,18 @@ String bookTranslationInput(String text, String language) {
     result.write(line);
     wrap = endsWord.hasMatch(line) && letter.allMatches(line).length >= 24;
   }
-  return result.toString();
+  // Older printed prose often attaches the preposition to the next word.
+  // Limit ambiguous بیک (also a title/name) to comparative constructions.
+  return result
+      .toString()
+      .replaceAll(RegExp(r"(?<!\S)بمعنی(?=\s)"), "به معنای")
+      .replaceAll(RegExp(r"(?<!\S)بمعنای(?=\s)"), "به معنای")
+      .replaceAllMapped(
+        RegExp(r"(?<!\S)(بیشتر|تا) بیک(?= )"),
+        (m) => "${m[1]} به یک",
+      )
+      .replaceAllMapped(
+        RegExp(r"(?<!\S)(دارند|داشتند)بلکه(?= )"),
+        (m) => "${m[1]}، بلکه",
+      );
 }
