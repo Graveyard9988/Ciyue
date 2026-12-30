@@ -13,6 +13,8 @@ name: Browser
 on:
   push:
     paths:
+      - "lib/ui/core/word_display/entry_direction_script.dart"
+      - "lib/ui/core/word_display/entry_translation.dart"
       - "lib/ui/core/word_display/entry_link_script.dart"
       - "lib/services/web_server_service.dart"
       - "frontend/shared/src/utils/entry.ts"
@@ -21,6 +23,8 @@ on:
       - ".github/workflows/browser-tests.yml"
   pull_request:
     paths:
+      - "lib/ui/core/word_display/entry_direction_script.dart"
+      - "lib/ui/core/word_display/entry_translation.dart"
       - "lib/ui/core/word_display/entry_link_script.dart"
       - "lib/services/web_server_service.dart"
       - "frontend/shared/src/utils/entry.ts"
@@ -60,3 +64,9 @@ jobs:
 
       - name: Run the document mode tests
         run: uv run --with playwright python test/browser/dictionary_document_mode_test.py
+
+      - name: Run the entry direction tests
+        run: uv run --with playwright python test/browser/entry_direction_test.py
+
+      - name: Run the entry translation tests
+        run: uv run --with playwright python test/browser/entry_translation_test.py

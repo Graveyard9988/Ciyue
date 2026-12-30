@@ -374,7 +374,7 @@ Future<void> initApp({bool isFloatingWindow = false}) async {
         if (settings.ttsLanguage != null) {
           await flutterTts.setLanguage(settings.ttsLanguage!);
         }
-        await flutterTts.setSpeechRate(settings.ttsSpeechRate);
+        await flutterTts.setSpeechRate(playbackSpeechRate);
         await flutterTts.setPitch(settings.ttsPitch);
       } catch (e) {
         talker.error("Failed to set TTS engine or language: $e");
@@ -585,6 +585,10 @@ Future<void> restartLookupBubble({
 }
 
 const preferencesAllowList = <String>{
+  "conversationWhisper",
+  "conversationExternal",
+  "conversationShenava",
+  "conversationShenavaFull",
   "currentDictionaryGroupId",
   "exportDirectory",
   "autoExport",
@@ -677,6 +681,7 @@ const preferencesAllowList = <String>{
   "enableHistory",
   "versionCode",
   "dictionarySwitchStyle",
+  "entryDirection",
   "panelHeaderStyle",
   "panelHeaderAlignment",
   "mobileToolbarPreset",
