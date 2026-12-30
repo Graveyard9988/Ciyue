@@ -1,0 +1,45 @@
+name: Android Proton live check
+on:
+  pull_request:
+    branches: [ci/999-base-3352db3]
+permissions:
+  contents: read
+jobs:
+  apk:
+    uses: ./.github/workflows/android-build.yml
+    with:
+      flutter_version: 3.50.3
+      workflow_profile: ci
+      build_mode: ci_full_dev
+      artifact_name: ProtonAPK
+      enable_build_cache: true
+      enable_gradle_cache: true
+      signing_required: false
+      include_dev_define: true
+  live:
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ProtonAPK
+      - run: |
+          sudo chmod 666 /dev/kvm
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -alias local -dname CN=Emulator -keyalg RSA -validity 1 -storepass ephemeral
+          "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V |tail -1)" sign --ks "$RUNNER_TEMP/test.jks" --ks-pass pass:ephemeral --out test.apk app-full-dev-release.apk
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          profile: pixel_5
+          disable-animations: true
+          script: bash live.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: evidence
