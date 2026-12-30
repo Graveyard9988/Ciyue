@@ -16,9 +16,9 @@ snap() {
   adb pull /sdcard/s.xml evidence/$1.xml || true
   grep -oE '(text|content-desc)="[^"]+"' evidence/$1.xml | head -40 || true
 }
-for i in 1 2 3; do
+for i in 1 2 3 4 5; do
   snap home
-  if grep -q "Quickstep isn't responding" evidence/home.xml; then adb shell input tap 222 479; sleep 4; else break; fi
+  if grep -q "aerr_close" evidence/home.xml; then adb shell input tap 222 479; sleep 6; else break; fi
 done
 adb shell input tap 161 820
 sleep 2
@@ -28,7 +28,7 @@ sleep 2
 adb shell input text Bonjour
 sleep 2
 snap input
-adb shell input tap 266 362
+adb shell input tap 266 375
 sleep 12
 snap web
 sleep 48
