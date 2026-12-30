@@ -4,20 +4,9 @@ on:
     branches: [ci/999-base-3352db3]
 permissions:
   contents: read
+  actions: read
 jobs:
-  apk:
-    uses: ./.github/workflows/android-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      build_mode: ci_full_dev
-      artifact_name: ProtonAPK
-      enable_build_cache: true
-      enable_gradle_cache: true
-      signing_required: false
-      include_dev_define: true
   live:
-    needs: apk
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -27,6 +16,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: ProtonAPK
+          run-id: 52857153136
+          github-token: ${{ github.token }}
       - run: |
           sudo chmod 666 /dev/kvm
           keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -alias local -dname CN=Emulator -keyalg RSA -validity 1 -storepass ephemeral
