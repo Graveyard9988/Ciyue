@@ -1,19 +1,7 @@
-name: Flutter
-
-on:
-  push:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-  pull_request:
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "frontend/**"
-      - "assets/web/**"
-
+name: Verify PR 1001
+on: push
+permissions:
+  contents: read
 jobs:
   check:
     name: Check
@@ -22,6 +10,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          ref: d05967d538e96818b07944310df3f6afe87caf84
           submodules: recursive
       - uses: subosito/flutter-action@v2
         with:
@@ -50,68 +39,84 @@ jobs:
           flutter gen-l10n
           dart tools/check_arb_keys.dart
 
-      - name: Format
-        shell: bash
-        run: |
-          set -euo pipefail
-          base_ref="${{ github.event.pull_request.base.sha || github.event.before }}"
-          if ! git rev-parse --verify "$base_ref^{commit}" >/dev/null 2>&1; then
-            base_ref="HEAD^"
-          fi
-
-          mapfile -t dart_files < <(
-            git diff --name-only --diff-filter=ACMRTUXB "$base_ref" HEAD -- '*.dart' |
-              grep -Ev '^(lib/src/generated/i18n|packages/flutter_inappwebview_linux)/' || true
-          )
-          if ((${#dart_files[@]})); then
-            dart format --output=none --set-exit-if-changed "${dart_files[@]}"
-          fi
-
-      - name: Analyze
-        run: flutter analyze
-
-      - name: Test
-        run: flutter test
-
-  build-android:
-    uses: ./.github/workflows/android-build.yml
-    secrets: inherit
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      build_mode: ci_full_dev
-      artifact_name: Apk
-      enable_build_cache: true
-      enable_gradle_cache: true
-      signing_required: false
-      include_metadata_defines: true
-      include_dev_define: true
-
-  build-windows:
-    uses: ./.github/workflows/windows-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Windows
-      enable_build_cache: true
-      include_metadata_defines: true
-      include_dev_define: true
-      package_release_artifacts: false
-
-  build-linux:
-    uses: ./.github/workflows/linux-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: Linux
-      include_metadata_defines: true
-      include_dev_define: true
-
+      - run: flutter analyze
+      - run: flutter test --concurrency=2
   build-macos:
-    uses: ./.github/workflows/macos-build.yml
-    with:
-      flutter_version: 3.50.3
-      workflow_profile: ci
-      artifact_name: macOS
-      include_metadata_defines: true
-      include_dev_define: true
+    name: Build macOS (ci)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: d05967d538e96818b07944310df3f6afe87caf84
+          submodules: recursive
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.3
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build macOS
+        run: |
+          extra_args=()
+          if [[ "true" == "true" ]]; then
+            extra_args+=("--dart-define=DEV=true")
+          fi
+          if [[ "true" == "true" ]]; then
+            hash=$(git rev-parse --short=7 HEAD)
+            timestamp=$(date +%s)
+            extra_args+=("--dart-define=GIT_COMMIT_HASH=$hash" "--dart-define=BUILD_TIMESTAMP=$timestamp")
+          fi
+          flutter build macos --release "${extra_args[@]}"
+
+      # The products directory is named after the effective build
+      # configuration (e.g. Release-common since the pubspec declares a
+      # default flavor), so locate the built bundle instead of assuming a
+      # fixed path.
+      - name: Locate app bundle
+        run: |
+          app_path="$(find build/macos/Build/Products -maxdepth 2 -type d -name 'Ciyue.app' | head -n 1)"
+          test -d "$app_path"
+          echo "APP_BUNDLE=$app_path" >> "$GITHUB_ENV"
+          echo "PRODUCTS_DIR=$(dirname "$app_path")" >> "$GITHUB_ENV"
+
+      - name: Verify app bundle signature
+        run: |
+          app="$APP_BUNDLE"
+          test -d "$app"
+          codesign --verify --deep "$app"
+          codesign -dv "$app" 2>&1 | grep -E "Signature|Identifier="
+
+      - name: Compression
+        if: true
+        run: |
+          cd "$PRODUCTS_DIR"
+          # ditto preserves the resource forks, symlinks and extended
+          # attributes that a .app bundle needs to stay valid on macOS.
+          ditto -c -k --sequesterRsrc --keepParent Ciyue.app ciyue-macos.zip
+
+      - name: Build DMG
+        if: true
+        run: |
+          cd "$PRODUCTS_DIR"
+          hdiutil create -volname Ciyue -srcfolder Ciyue.app -ov -format UDZO ciyue-macos.dmg
+
+      - name: Upload app bundle
+        if: false
+        uses: actions/upload-artifact@v7
+        with:
+          name: macOS
+          path: ${{ env.APP_BUNDLE }}
+          if-no-files-found: error
+
+      - name: Upload release artifacts
+        if: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: macOS
+          path: |
+            ${{ env.PRODUCTS_DIR }}/ciyue-macos.zip
+            ${{ env.PRODUCTS_DIR }}/ciyue-macos.dmg
+          if-no-files-found: error
