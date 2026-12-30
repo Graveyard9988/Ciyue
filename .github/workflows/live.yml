@@ -1,0 +1,34 @@
+name: Ciyue live web verification
+on:
+  push:
+    branches: [ci/999-live-web-f4fc560]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify original APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52828370696 -R mumu-lhl/Ciyue -n Apk
+          echo "723bdfd63c7c5317baf075e4d3e37e73cb19e9be98de5c9f8f8708a3696bec8c  app-full-dev-release.apk" | sha256sum -c -
+      - run: sudo chmod 666 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_5
+          disable-animations: true
+          script: bash live.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: live
+          path: evidence
