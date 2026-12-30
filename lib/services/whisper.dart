@@ -170,7 +170,7 @@ sherpa.OfflineRecognizer _openModel(
   String language, {
   bool persian = false,
 }) {
-  sherpa.initBindings();
+  print("INIT start"); sherpa.initBindings(); print("INIT ready");
   return sherpa.OfflineRecognizer(
     sherpa.OfflineRecognizerConfig(
       model: persian
