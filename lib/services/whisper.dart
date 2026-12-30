@@ -169,7 +169,7 @@ sherpa.OfflineRecognizer _openModel(
   String language, {
   bool persian = false,
 }) {
-  sherpa.initBindings();
+  print("INIT start"); sherpa.initBindings(); print("INIT ready");
   return sherpa.OfflineRecognizer(
     sherpa.OfflineRecognizerConfig(
       model: persian
@@ -445,7 +445,7 @@ class LectureDecoder {
 
   static Future<void> _serve((SendPort, String, String, bool) args) async {
     final (reply, dir, language, persian) = args;
-    final model = _openModel(dir, language, persian: persian);
+    print("INIT isolate"); final model = _openModel(dir, language, persian: persian); print("INIT model");
     final input = ReceivePort();
     try {
       reply.send(input.sendPort);
