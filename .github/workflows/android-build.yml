@@ -109,21 +109,25 @@ jobs:
 
       - name: Build Android
         shell: bash
+        env:
+          BUILD_MODE: ${{ inputs.build_mode }}
+          INCLUDE_METADATA_DEFINES: ${{ inputs.include_metadata_defines }}
+          INCLUDE_DEV_DEFINE: ${{ inputs.include_dev_define }}
         run: |
           # Baked once per job so every APK of this build carries the
           # same commit hash and timestamp; the release branches below
           # append them, the dev branch builds its own EXTRA_ARGS.
           METADATA_ARGS=""
-          if [[ "${{ inputs.include_metadata_defines }}" == "true" ]]; then
+          if [[ "$INCLUDE_METADATA_DEFINES" == "true" ]]; then
             METADATA_ARGS="--dart-define=GIT_COMMIT_HASH=$(git rev-parse --short=7 HEAD) --dart-define=BUILD_TIMESTAMP=$(date +%s)"
           fi
-          case "${{ inputs.build_mode }}" in
+          case "$BUILD_MODE" in
             ci_full_dev)
               EXTRA_ARGS=""
-              if [[ "${{ inputs.include_dev_define }}" == "true" ]]; then
+              if [[ "$INCLUDE_DEV_DEFINE" == "true" ]]; then
                 EXTRA_ARGS="$EXTRA_ARGS --dart-define=DEV=true"
               fi
-              if [[ "${{ inputs.include_metadata_defines }}" == "true" ]]; then
+              if [[ "$INCLUDE_METADATA_DEFINES" == "true" ]]; then
                 EXTRA_ARGS="$EXTRA_ARGS --dart-define=GIT_COMMIT_HASH=$(git rev-parse --short=7 HEAD) --dart-define=BUILD_TIMESTAMP=$(date +%s)"
               fi
               flutter build apk --flavor full-dev $EXTRA_ARGS
@@ -141,7 +145,7 @@ jobs:
               flutter build apk --flavor=full --split-per-abi --target-platform=android-x64 $METADATA_ARGS
               ;;
             *)
-              echo "Unsupported build_mode: ${{ inputs.build_mode }}"
+              echo "Unsupported build_mode: $BUILD_MODE"
               exit 1
               ;;
           esac
@@ -149,6 +153,8 @@ jobs:
       - name: Validate release APK version codes
         if: ${{ inputs.build_mode == 'release_common' || inputs.build_mode == 'release_full' }}
         shell: bash
+        env:
+          BUILD_MODE: ${{ inputs.build_mode }}
         run: |
           set -euo pipefail
           build_number="$(sed -nE 's/^version: [^+]+\+([0-9]+).*/\1/p' pubspec.yaml)"
@@ -165,7 +171,7 @@ jobs:
           fi
 
           flavor=common
-          if [[ "${{ inputs.build_mode }}" == 'release_full' ]]; then
+          if [[ "$BUILD_MODE" == 'release_full' ]]; then
             flavor=full
           fi
 
