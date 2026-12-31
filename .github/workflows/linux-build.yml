@@ -137,12 +137,16 @@ jobs:
 
       - name: Build Linux
         shell: bash
+        env:
+          EXTRA_BUILD_ARGS: ${{ inputs.extra_build_args }}
+          INCLUDE_DEV_DEFINE: ${{ inputs.include_dev_define }}
+          INCLUDE_METADATA_DEFINES: ${{ inputs.include_metadata_defines }}
         run: |
-          BUILD_ARGS="${{ inputs.extra_build_args }}"
-          if [[ "${{ inputs.include_dev_define }}" == "true" ]]; then
+          BUILD_ARGS="$EXTRA_BUILD_ARGS"
+          if [[ "$INCLUDE_DEV_DEFINE" == "true" ]]; then
             BUILD_ARGS="$BUILD_ARGS --dart-define=DEV=true"
           fi
-          if [[ "${{ inputs.include_metadata_defines }}" == "true" ]]; then
+          if [[ "$INCLUDE_METADATA_DEFINES" == "true" ]]; then
             COMMIT_HASH="${GITHUB_SHA:0:7}"
             if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
               COMMIT_HASH="$(git rev-parse --short HEAD)"
