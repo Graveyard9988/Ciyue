@@ -23,6 +23,9 @@ import "package:material_ui/material_ui.dart";
 import "package:flutter_riverpod/flutter_riverpod.dart";
 import "package:go_router/go_router.dart";
 
+/// Height of the word search bar; floating overlays below it reserve this.
+const double wordSearchBarHeight = 42;
+
 /// Icon for each search mode, shown on the search bar's cycling button.
 IconData _searchModeIcon(SearchMode mode) => switch (mode) {
   SearchMode.prefix => Icons.first_page,
@@ -304,6 +307,10 @@ class _WordSearchBarWithSuggestionsState
   void _onFocusChanged() {
     final node = widget.focusNode;
     if (node == null || !node.hasFocus) return;
+    // A menu/dialog that just closed hands focus back to this box. Don't let
+    // that reopen the suggestion view over the sheet the menu launched.
+    final skipOpen = suppressSearchSuggestionAutoOpen;
+    suppressSearchSuggestionAutoOpen = false;
     activeSearchFocusNode = node;
     final controller = _effectiveController;
     if (controller != null) activeSearchController = controller;
@@ -311,7 +318,8 @@ class _WordSearchBarWithSuggestionsState
     // look up another word, so it opens as soon as it takes the focus: the
     // text they type has to land where they can see it. The box of the home
     // page keeps its own behaviour and only opens when it is tapped.
-    if (!widget.isHome &&
+    if (!skipOpen &&
+        !widget.isHome &&
         !widget.inlineResults &&
         controller != null &&
         !controller.isOpen &&
@@ -559,8 +567,8 @@ class _WordSearchBarWithSuggestionsState
               controller: controller,
               hintText: AppLocalizations.of(context)!.search,
               constraints: const BoxConstraints(
-                maxHeight: 42,
-                minHeight: 42,
+                maxHeight: wordSearchBarHeight,
+                minHeight: wordSearchBarHeight,
                 maxWidth: 500,
               ),
               onTap: () {

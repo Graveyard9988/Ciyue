@@ -590,6 +590,11 @@ class WebviewAndroid extends ConsumerStatefulWidget {
   /// Entry anchor to scroll to once the page has loaded, if any.
   final String? anchor;
 
+  /// Notified when the platform controller becomes available or is disposed.
+  /// Used by callers (such as dictionary-description pages) that host their own
+  /// translation control rather than the entry floating/overflow actions.
+  final ValueChanged<InAppWebViewController?>? onControllerChanged;
+
   const WebviewAndroid({
     super.key,
     this.word = "",
@@ -597,6 +602,7 @@ class WebviewAndroid extends ConsumerStatefulWidget {
     required this.dictId,
     required this.isExpansion,
     this.anchor,
+    this.onControllerChanged,
   });
 
   @override
@@ -611,9 +617,19 @@ class _WebviewAndroidState extends ConsumerState<WebviewAndroid> {
   /// The pager of this entry, when it is the tab layout's scrolling WebView.
   WebViewEntryPager? _entryPager;
 
+  void _notifyControllerChanged(InAppWebViewController? controller) {
+    final callback = widget.onControllerChanged;
+    if (callback == null) return;
+    // Report after the frame: the controller is created/disposed while the
+    // surrounding tree may still be building or unmounting.
+    WidgetsBinding.instance.addPostFrameCallback((_) => callback(controller));
+  }
+
   @override
   void dispose() {
+    _notifyControllerChanged(null);
     unregisterEntryPager(this);
+    unregisterEntryTranslationTarget(this);
     _entryPager?.dispose();
     entryFocusTargets.remove(this);
     super.dispose();
@@ -737,18 +753,16 @@ class _WebviewAndroidState extends ConsumerState<WebviewAndroid> {
       if (previous == next) return;
       _applyContentScale(_webViewController, next);
     });
-    // Switching either the e-ink mode or the paging preset changes whether the
-    // page reports its scroll bounds; tell the open page without rebuilding it.
-    ref.listen(
-      settingsProvider.select(
-        (s) => (eInk: s.eInkMode, preset: s.mobileToolbarPreset),
-      ),
-      (previous, next) {
-        if (previous == next) return;
-        final pager = _entryPager;
-        if (pager != null) unawaited(pager.syncPagingSetting());
-      },
-    );
+    // Switching screen paging changes whether the page reports its scroll
+    // bounds; tell the open page without rebuilding it.
+    ref.listen(settingsProvider.select((s) => s.screenPaging), (
+      previous,
+      next,
+    ) {
+      if (previous == next) return;
+      final pager = _entryPager;
+      if (pager != null) unawaited(pager.syncPagingSetting());
+    });
     final dictManager = ref.watch(dictManagerProvider);
     final height =
         ref.watch(
@@ -837,13 +851,27 @@ class _WebviewAndroidState extends ConsumerState<WebviewAndroid> {
               }
             },
           ),
+          ContextMenuItem(
+            id: 4,
+            title: locale.translate,
+            action: () {
+              final text = _selectedText.trim();
+              if (text.isNotEmpty) openTranslateWithText?.call(text);
+            },
+          ),
         ],
         onCreateContextMenu: (hitTestResult) async {
           final selected = await _webViewController?.getSelectedText() ?? "";
-          // The right click word is captured in JS as well, because the native
-          // menu can clear the selection before this runs. Keep it until the
-          // next right click replaces it.
-          _selectedText = _contextWord.isNotEmpty ? _contextWord : selected;
+          // A non-empty selection means a long-press selection menu: prefer it
+          // over a stale _contextWord left by an earlier right click, and clear
+          // that fallback so Lookup also uses the current selection. A right
+          // click normally has no selection and relies on onContextWord.
+          if (selected.isNotEmpty) {
+            _contextWord = "";
+            _selectedText = selected;
+          } else {
+            _selectedText = _contextWord;
+          }
         },
       );
       _cachedContextMenu = contextMenu;
@@ -906,9 +934,18 @@ class _WebviewAndroidState extends ConsumerState<WebviewAndroid> {
         final pager = _entryPager;
         if (pager != null) unawaited(pager.syncPagingSetting());
         if (!widget.isExpansion) await _applyAnchor(controller);
+        // A word change reuses this WebView via loadData, so the active
+        // controller may be unchanged: re-probe the DOM for inserted
+        // translations. Compare .platform because callbacks can wrap the same
+        // Android controller in different Dart objects.
+        if (activeEntryTranslationController.value?.platform ==
+            controller.platform) {
+          unawaited(refreshEntryPageTranslated());
+        }
       },
       onWebViewCreated: (controller) async {
         _webViewController = controller;
+        _notifyControllerChanged(controller);
 
         controller.addJavaScriptHandler(
           handlerName: "openInNewTab",
@@ -952,6 +989,12 @@ class _WebviewAndroidState extends ConsumerState<WebviewAndroid> {
           isCurrent: () => ModalRoute.of(context)?.isCurrent ?? false,
           focus: () => unawaited(controller.requestFocus()),
         );
+        registerEntryTranslationTarget(
+          this,
+          dictId: () => widget.dictId,
+          isCurrent: () => isEntryRouteActive(context),
+          controller: () => _webViewController,
+        );
         if (!widget.isExpansion) {
           final pager = WebViewEntryPager(() => _webViewController);
           _entryPager = pager;
@@ -994,47 +1037,95 @@ document.body.style.fontFamily = 'Custom Font';
       },
     );
 
-    final result = widget.isExpansion
+    return widget.isExpansion
         ? SizedBox(height: height, child: webview)
         : webview;
-    if (!Platform.isAndroid) return result;
-    return Column(
-      mainAxisSize: widget.isExpansion ? MainAxisSize.min : MainAxisSize.max,
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        if (widget.isExpansion) result else Expanded(child: result),
-        Padding(
-          padding: const EdgeInsetsDirectional.only(end: 4, bottom: 4),
-          child: IconButton.filledTonal(
-            tooltip: AppLocalizations.of(context)!.translateEntry,
-            icon: const Icon(Icons.translate),
-            onPressed: () {
-              final current = _webViewController;
-              if (current == null) return;
-              showModalBottomSheet<void>(
-                context: context,
-                builder: (_) => EntryTranslation(current),
-              );
-            },
-          ),
-        ),
-      ],
-    );
   }
 }
 
-class WebviewDisplayDescription extends ConsumerWidget {
+class WebviewDisplayDescription extends ConsumerStatefulWidget {
   final int dictId;
 
   const WebviewDisplayDescription({super.key, required this.dictId});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<WebviewDisplayDescription> createState() =>
+      _WebviewDisplayDescriptionState();
+}
+
+class _WebviewDisplayDescriptionState
+    extends ConsumerState<WebviewDisplayDescription> {
+  final ValueNotifier<InAppWebViewController?> _controller =
+      ValueNotifier<InAppWebViewController?>(null);
+  LoadedDictionary? _loadingDict;
+  Future<void>? _loadingFuture;
+  Future<String>? _inactiveHtmlFuture;
+
+  @override
+  void didUpdateWidget(covariant WebviewDisplayDescription oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.dictId != widget.dictId) {
+      _loadingDict = null;
+      _loadingFuture = null;
+      _inactiveHtmlFuture = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _onControllerChanged(InAppWebViewController? controller) {
+    if (!mounted) return;
+    _controller.value = controller;
+  }
+
+  Future<void> _waitForLoading(LoadedDictionary dict) {
+    if (!identical(_loadingDict, dict)) {
+      _loadingDict = dict;
+      _loadingFuture = dict.waitForLoading();
+    }
+    return _loadingFuture!;
+  }
+
+  Widget _buildScaffold(String html) {
+    return Scaffold(
+      appBar: AppBar(
+        actions: [
+          if (Platform.isAndroid)
+            ValueListenableBuilder<InAppWebViewController?>(
+              valueListenable: _controller,
+              builder: (context, controller, _) {
+                if (controller == null) return const SizedBox.shrink();
+                return ValueListenableBuilder(
+                  valueListenable: entryPageTranslated,
+                  builder: (context, _, _) => IconButton(
+                    tooltip: isEntryPageTranslated(controller)
+                        ? AppLocalizations.of(context)!.removeEntryTranslation
+                        : AppLocalizations.of(context)!.translateEntry,
+                    icon: const Icon(Icons.translate),
+                    onPressed: () =>
+                        unawaited(showEntryTranslation(context, controller)),
+                  ),
+                );
+              },
+            ),
+        ],
+      ),
+      body: _descriptionView(html),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dictId = widget.dictId;
     final dictManager = ref.watch(dictManagerProvider);
     final dict = dictManager.dicts[dictId];
     if (dict != null) {
       return FutureBuilder<void>(
-        future: dict.waitForLoading(),
+        future: _waitForLoading(dict),
         builder: (context, snapshot) {
           if (snapshot.connectionState != ConnectionState.done) {
             return const Center(child: EInkAwareSpinner());
@@ -1052,15 +1143,12 @@ class WebviewDisplayDescription extends ConsumerWidget {
       );
     }
 
-    final html = getDescriptionFromInactiveDict();
+    final html = _inactiveHtmlFuture ??= getDescriptionFromInactiveDict();
     return FutureBuilder(
       future: html,
       builder: (context, snapshot) {
         if (snapshot.hasData) {
-          return Scaffold(
-            appBar: AppBar(),
-            body: _descriptionView(snapshot.data!),
-          );
+          return _buildScaffold(snapshot.data!);
         } else {
           return const Center(child: EInkAwareSpinner());
         }
@@ -1073,10 +1161,15 @@ class WebviewDisplayDescription extends ConsumerWidget {
   /// provides, so building it on desktop threw as soon as the page opened.
   Widget _descriptionView(String html) {
     if (Platform.isAndroid) {
-      return WebviewAndroid(content: html, dictId: dictId, isExpansion: false);
+      return WebviewAndroid(
+        content: html,
+        dictId: widget.dictId,
+        isExpansion: false,
+        onControllerChanged: _onControllerChanged,
+      );
     }
     if (Platform.isLinux || Platform.isWindows || Platform.isMacOS) {
-      return WebviewWindows(content: html, dictId: dictId);
+      return WebviewWindows(content: html, dictId: widget.dictId);
     }
     return FakeWebViewByAI(html: html);
   }
@@ -1086,10 +1179,11 @@ class WebviewDisplayDescription extends ConsumerWidget {
     html = HtmlUnescape().convert(html);
     html = dict.wrapContentWithResources(html);
 
-    return Scaffold(appBar: AppBar(), body: _descriptionView(html));
+    return _buildScaffold(html);
   }
 
   Future<String> getDescriptionFromInactiveDict() async {
+    final dictId = widget.dictId;
     final path = await dictionaryListDao.getPath(dictId);
     if (path == null) {
       return "";
@@ -1368,18 +1462,16 @@ class _WebviewWindowsState extends ConsumerState<WebviewWindows> {
       if (previous == next) return;
       _applyContentScale(_desktopController, next);
     });
-    // Switching either the e-ink mode or the paging preset changes whether the
-    // page reports its scroll bounds; tell the open page without rebuilding it.
-    ref.listen(
-      settingsProvider.select(
-        (s) => (eInk: s.eInkMode, preset: s.mobileToolbarPreset),
-      ),
-      (previous, next) {
-        if (previous == next) return;
-        final pager = _entryPager;
-        if (pager != null) unawaited(pager.syncPagingSetting());
-      },
-    );
+    // Switching screen paging changes whether the page reports its scroll
+    // bounds; tell the open page without rebuilding it.
+    ref.listen(settingsProvider.select((s) => s.screenPaging), (
+      previous,
+      next,
+    ) {
+      if (previous == next) return;
+      final pager = _entryPager;
+      if (pager != null) unawaited(pager.syncPagingSetting());
+    });
     final darkReaderSetting = ref.watch(dictionaryDarkReaderProvider);
     // A group edit removes dictionaries before the old WebView is torn down,
     // so the id can be gone for a frame. Fall back to the loading state
@@ -1486,6 +1578,10 @@ class _WebviewWindowsState extends ConsumerState<WebviewWindows> {
               unawaited(
                 controller.evaluateJavascript(source: textSelectionScript()),
               );
+              if (activeEntryTranslationController.value?.platform ==
+                  controller.platform) {
+                unawaited(refreshEntryPageTranslated());
+              }
               await _applyPendingAnchor(
                 controller,
                 ref,
@@ -1672,6 +1768,10 @@ class _WebviewWindowsState extends ConsumerState<WebviewWindows> {
                       source: textSelectionScript(),
                     ),
                   );
+                  if (activeEntryTranslationController.value?.platform ==
+                      controller.platform) {
+                    unawaited(refreshEntryPageTranslated());
+                  }
                   await _applyPendingAnchor(
                     controller,
                     ref,

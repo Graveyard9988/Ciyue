@@ -393,3 +393,69 @@ class SpeechSession {
     _release();
   }
 }
+
+class LectureDecoder {
+  LectureDecoder(this.dir, this.language, this.persian);
+  final String dir, language;
+  final bool persian;
+  late final _responses = ReceivePort();
+  late final _messages = StreamIterator<dynamic>(_responses);
+  SendPort? _input;
+  bool _closed = false;
+
+  // LectureQueue serializes calls. Only PCM and text cross the isolate boundary.
+  Future<String> decode(Int16List samples) async {
+    if (_closed) return "";
+    if (_input == null) {
+      final reply = _responses.sendPort;
+      try {
+        await Isolate.spawn(
+          _serve,
+          (reply, dir, language, persian),
+          onExit: reply,
+          onError: reply,
+        );
+      } catch (_) {
+        _responses.close();
+        rethrow;
+      }
+      if (!await _messages.moveNext() || _messages.current is! SendPort) {
+        _responses.close();
+        throw StateError("Speech worker unavailable");
+      }
+      _input = _messages.current as SendPort;
+      if (_closed) {
+        _input!.send(null);
+        _responses.close();
+        return "";
+      }
+    }
+    _input!.send(samples);
+    if (!await _messages.moveNext() || _messages.current is! String) {
+      throw StateError("Speech decoding failed");
+    }
+    return _messages.current as String;
+  }
+
+  void close() {
+    _closed = true;
+    _input?.send(null);
+    if (_input != null) _responses.close();
+  }
+
+  static Future<void> _serve((SendPort, String, String, bool) args) async {
+    final (reply, dir, language, persian) = args;
+    final model = _openModel(dir, language, persian: persian);
+    final input = ReceivePort();
+    try {
+      reply.send(input.sendPort);
+      await for (final samples in input) {
+        if (samples == null) break;
+        reply.send(_decode(model, samples as Int16List, persian: persian).text);
+      }
+    } finally {
+      input.close();
+      model.free();
+    }
+  }
+}

@@ -12,6 +12,10 @@ import "package:ciyue/services/whisper.dart";
 import "package:ciyue/ui/pages/translate/conversation_peer.dart";
 
 import "package:ciyue/services/conversation.dart";
+import "package:ciyue/services/lecture_queue.dart";
+import "package:ciyue/services/lecture_access.dart";
+import "package:ciyue/services/lecture_model.dart";
+import "package:ciyue/services/lecture_subtitles.dart";
 import "package:ciyue/core/app_globals.dart"
     show mainDatabase, dictionaryListDao, prefs;
 import "package:ciyue/database/app/daos.dart" show PersonalDictionaryDao;
@@ -30,6 +34,15 @@ import "package:flutter/services.dart";
 import "package:go_router/go_router.dart";
 import "package:permission_handler/permission_handler.dart";
 
+extension on SpeechModel {
+  String displayLabel(AppLocalizations l) => switch (this) {
+    SpeechModel.shenava => l.conversationModelShenava,
+    SpeechModel.shenavaFull => l.conversationModelShenavaFull,
+    SpeechModel.tiny => l.conversationModelTiny,
+    SpeechModel.small => l.conversationModelSmall,
+  };
+}
+
 class ConversationPage extends StatefulWidget {
   const ConversationPage({super.key});
   @override
@@ -44,7 +57,8 @@ class _ConversationPageState extends State<ConversationPage>
       code: TextEditingController(),
   };
   final translations = <String, String>{};
-  bool externalTranslator = prefs.getBool("conversationExternal") ?? true;
+  bool get externalTranslator =>
+      offlineTranslationBackend.value == companionAppSource.id;
 
   Future<String> translateLocal(String text, String from, String to) async {
     if (externalTranslator) return offlineText(text, from, to);
@@ -144,7 +158,7 @@ class _ConversationPageState extends State<ConversationPage>
       final accepted = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
-          title: Text(size.label),
+          title: Text(size.displayLabel(l)),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -223,8 +237,8 @@ class _ConversationPageState extends State<ConversationPage>
         ? null
         : Text(
             [
-              if (persian) persianModel.label,
-              if (whisper != null) "Whisper ${whisper!.label}",
+              if (persian) persianModel.displayLabel(l),
+              if (whisper != null) whisper!.displayLabel(l),
             ].join(" · "),
           ),
     children: [
@@ -232,7 +246,7 @@ class _ConversationPageState extends State<ConversationPage>
       for (final size in SpeechModel.values)
         if (hasSpeechModel(modelDir(size), size))
           ListTile(
-            title: Text(size.label),
+            title: Text(size.displayLabel(l)),
             subtitle: size.isPersian ? Text(l.conversationShenava) : null,
             leading: Switch(
               value: size.isPersian
@@ -249,7 +263,7 @@ class _ConversationPageState extends State<ConversationPage>
         else
           TextButton.icon(
             icon: const Icon(Icons.download),
-            label: Text("${l.conversationInstall} · ${size.label}"),
+            label: Text("${l.conversationInstall} · ${size.displayLabel(l)}"),
             onPressed: busy ? null : () => manage(size),
           ),
       if (whisper != null)
@@ -261,14 +275,540 @@ class _ConversationPageState extends State<ConversationPage>
     ],
   );
 
-  bool get active => session.busy || playing || checking;
+  static const lectureChannel = MethodChannel("ciyue/lecture");
+  LectureQueue? lecture;
+  LectureDecoder? decoder;
+  bool noAudio = false;
+  String draftCaption = "";
+  int draftEnd = 0;
+  int? captureOrigin;
+  bool onlineDrafts = false;
+  String draftTranslation = "";
+  bool floating = false, skipped = false, playback = false;
+  final subtitles = LectureSubtitles();
+  int? subtitleSession;
+
+  Future<void> saveCaptions(String format) async {
+    final l = AppLocalizations.of(context)!;
+    try {
+      const exporter = MethodChannel("ciyue/conversationExport");
+      final saved = await exporter.invokeMethod<bool>(
+        format,
+        subtitles.render(vtt: format == "vtt"),
+      );
+      if (mounted && saved == true) report(l.conversationSaved);
+    } catch (_) {
+      if (mounted) report(l.conversationFailed);
+    }
+  }
+
+  final captions = <ConversationLine>[];
+
+  bool continuous = false;
+  bool draining = false;
+
+  Future<void> finishLecture() async {
+    if (draining) return;
+    if (lecture == null || checking) {
+      stop();
+      return;
+    }
+    final id = generation;
+    setState(() => draining = true);
+    try {
+      await lectureChannel.invokeMethod<void>("drain", {"id": id});
+      await Future<void>.delayed(const Duration(seconds: 5));
+      if (mounted && generation == id && draining && !receivedDrain) stop();
+    } catch (_) {
+      if (mounted && generation == id) stop();
+    }
+  }
+
+  bool receivedDrain = false;
+
+  Future<void> manageStream(LectureModel model) async {
+    final root = modelRoot;
+    if (busy || root == null) return;
+    final id = ++generation;
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 20);
+    download = client;
+    setState(() => checking = true);
+    try {
+      if (model.installed(root)) {
+        await Directory("$root/${model.folder}").delete(recursive: true);
+      } else {
+        await model.install(root, client, () => !mounted || generation != id);
+      }
+    } catch (_) {
+      if (mounted && generation == id) {
+        report(AppLocalizations.of(context)!.conversationInstallError);
+      }
+    } finally {
+      client.close(force: true);
+      if (download == client) download = null;
+      if (mounted && generation == id) setState(() => checking = false);
+    }
+  }
+
+  Future<void> beginLecture(String from, {bool? retryPlayback}) async {
+    final existing = lecture;
+    if (retryPlayback == null
+        ? busy
+        : existing == null || !playback || draining) {
+      return;
+    }
+    final targetPlayback = retryPlayback ?? playback;
+    final previous = generation;
+    final strings = AppLocalizations.of(context)!;
+    final accepted = await confirmLectureAccess(
+      current: () =>
+          mounted &&
+          previous == generation &&
+          lecture == existing &&
+          (existing == null ? !busy : !draining) &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+          ModalRoute.of(context)?.isCurrent == true,
+      prompt: () => showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          scrollable: true,
+          title: Text(
+            targetPlayback ? strings.lecturePlayback : strings.lectureMicAccess,
+          ),
+          content: Text(
+            [
+              if (targetPlayback)
+                strings.lecturePlaybackHelp
+              else
+                strings.lectureMicConsent,
+              if (targetPlayback) strings.lecturePolicy,
+              if (!local) strings.lectureOnlineConsent,
+              if (existing != null) strings.lectureRestart,
+            ].join("\n\n"),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(strings.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(
+                targetPlayback
+                    ? strings.lectureRequest
+                    : strings.lectureMicAllow,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!accepted || !mounted) return;
+    final continueFrom = existing == null ? null : previous;
+    if (existing != null) {
+      final retained = captions.toList();
+      stop();
+      setState(() {
+        playback = targetPlayback;
+        captions.addAll(retained);
+      });
+    }
+    final id = ++generation;
+    final l = AppLocalizations.of(context)!;
+    setState(() => checking = true);
+    try {
+      if (floating && !await Permission.systemAlertWindow.isGranted) {
+        if (!mounted || id != generation) return;
+        report(l.conversationOverlayGrant);
+        await Permission.systemAlertWindow.request();
+        return;
+      }
+      if (!mounted || id != generation) return;
+      final permission = await Permission.microphone.request();
+      if (!mounted || id != generation) return;
+      if (!permission.isGranted) {
+        if (permission.isPermanentlyDenied) {
+          final settings = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text(l.lectureMicAccess),
+              content: Text(l.lectureSettingsHelp),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: Text(l.cancel),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: Text(l.settings),
+                ),
+              ],
+            ),
+          );
+          if (settings == true && mounted && id == generation) {
+            await openAppSettings();
+          }
+        } else {
+          report(l.lectureSettingsHelp);
+        }
+        return;
+      }
+      if ((floating || playback) && (support?.sdk ?? 0) >= 33) {
+        await Permission.notification.request();
+        if (!mounted || id != generation) return;
+      }
+      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        report(l.conversationLectureFailed);
+        return;
+      }
+      final stream = continuous ? LectureModel.values.byName(from) : null;
+      if (stream != null && !stream.installed(modelRoot!)) {
+        throw StateError("Missing model");
+      }
+      setState(() {
+        if (stream == null) {
+          final model = from == "fa" && persian ? persianModel : whisper!;
+          decoder = LectureDecoder(modelDir(model), from, model.isPersian);
+        }
+        noAudio = false;
+        draftCaption = "";
+        draftEnd = 0;
+        draining = false;
+        receivedDrain = false;
+        draftTranslation = "";
+        if (continueFrom == null) {
+          captureOrigin = null;
+        } else if (subtitleSession == continueFrom) {
+          subtitleSession = id;
+        }
+        lecture = LectureQueue(from);
+        if (continueFrom == null) captions.clear();
+        skipped = false;
+      });
+      await lectureChannel.invokeMethod<void>("start", {
+        "id": id,
+        "overlay": floating,
+        "playback": playback,
+        if (stream != null) "streamPath": "$modelRoot/${stream.folder}",
+        "title": playback ? l.lecturePlayback : l.conversationLecture,
+        "stop": l.conversationLectureStop,
+      });
+    } catch (_) {
+      if (mounted && id == generation) {
+        stop();
+        report(l.conversationLectureFailed);
+      }
+    } finally {
+      if (mounted && id == generation) setState(() => checking = false);
+    }
+  }
+
+  Future<void> lectureEvent(MethodCall call) async {
+    final queue = lecture;
+    if (!mounted || queue == null) return;
+    final id = generation;
+    final l = AppLocalizations.of(context)!;
+    if (call.method != "chunk") {
+      if (call.arguments != id) return;
+      if (call.method == "requestDrain") {
+        await finishLecture();
+        return;
+      }
+      if (call.method == "drained") {
+        receivedDrain = true;
+        await queue.drained;
+        if (mounted && generation == id) stop();
+        return;
+      }
+      if (call.method == "silent" || call.method == "audible") {
+        setState(() => noAudio = call.method == "silent");
+        if (floating) {
+          await displayCaption(
+            id,
+            noAudio ? l.lectureSilent : l.conversationListening,
+          );
+        }
+      } else if (call.method == "skipped") {
+        setState(() => skipped = true);
+        if (floating) await displayCaption(id, l.conversationLectureSkipped);
+      } else if (call.method == "ended" || call.method == "failed") {
+        stop();
+        if (call.method == "failed") report(l.conversationLectureFailed);
+      }
+      return;
+    }
+    final args = call.arguments as Map;
+    if (args["id"] != id) return;
+    final worker = decoder;
+    final origin = args["originMs"] as int;
+    captureOrigin ??= origin;
+    final offset = origin - captureOrigin!;
+    final end = offset + (args["endMs"] as int);
+    final interim = args["preview"] == true;
+    await queue.enqueue(
+      recognize: () async {
+        final text =
+            args["transcript"] as String? ??
+            await worker!.decode(
+              Int16List.view(
+                Uint8List.fromList(args["pcm"] as Uint8List).buffer,
+              ),
+            );
+        if (mounted && id == generation && end >= draftEnd) {
+          setState(() {
+            draftEnd = end;
+            if (text != draftCaption || text.isEmpty) draftTranslation = "";
+            draftCaption = text;
+          });
+        }
+        return text;
+      },
+      interim: interim,
+      displayPreview: local || onlineDrafts
+          ? (text) {
+              if (!mounted || generation != id || noAudio) return;
+              setState(() => draftTranslation = text);
+              if (floating) unawaited(displayCaption(id, "$text…"));
+            }
+          : null,
+      translate: interim
+          ? (text, from, to) =>
+                translateTurn(text, from, to, offline: local, preview: true)
+          : local
+          ? session.offline
+          : session.online,
+      publish: (line) {
+        setState(() {
+          if (draftEnd <= end) {
+            draftCaption = "";
+            draftTranslation = "";
+          }
+          if (captions.length == 4) captions.removeAt(0);
+          if (subtitleSession != id) {
+            subtitles.clear();
+            subtitleSession = id;
+          }
+          subtitles.add(
+            offset + (args["startMs"] as int),
+            end,
+            line.translation,
+          );
+          captions.add(line);
+          history.add(line);
+          if (sentToAI) translation.remember(line);
+        });
+        if (floating && !noAudio) {
+          unawaited(displayCaption(id, line.translation));
+        }
+      },
+      failed: () {
+        stop();
+        report(l.conversationLectureFailed);
+      },
+    );
+  }
+
+  Future<void> displayCaption(int id, String value) async {
+    try {
+      await lectureChannel.invokeMethod<void>("display", {
+        "id": id,
+        "text": value,
+      });
+    } catch (_) {
+      if (mounted && generation == id) stop();
+    }
+  }
+
+  Widget lecturePanel(AppLocalizations l) {
+    final queue = lecture;
+    if (queue != null) {
+      return ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          FilledButton.icon(
+            onPressed: finishLecture,
+            icon: const Icon(Icons.stop),
+            label: Text(l.conversationLectureStop),
+          ),
+          if (draining)
+            const LinearProgressIndicator()
+          else
+            Text(noAudio ? l.lectureSilent : l.conversationListening),
+          if (playback && !draining) ...[
+            if (noAudio) Text(l.lecturePolicy),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.refresh),
+              label: Text(l.lectureRetry),
+              onPressed: () => beginLecture(queue.from, retryPlayback: true),
+            ),
+            OutlinedButton.icon(
+              icon: const Icon(Icons.mic),
+              label: Text(l.lectureUseMic),
+              onPressed: () => beginLecture(queue.from, retryPlayback: false),
+            ),
+          ],
+          if (draftCaption.isNotEmpty && !noAudio)
+            Text(
+              "$draftCaption…",
+              textDirection: queue.from == "fa"
+                  ? TextDirection.rtl
+                  : TextDirection.ltr,
+            ),
+          if (draftTranslation.isNotEmpty && !noAudio)
+            Text(
+              "$draftTranslation…",
+              textDirection: queue.from == "fa"
+                  ? TextDirection.ltr
+                  : TextDirection.rtl,
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+          if (skipped) Text(l.conversationLectureSkipped),
+          for (final line in captions.reversed)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  children: [
+                    Text(
+                      line.original,
+                      textDirection: queue.from == "fa"
+                          ? TextDirection.rtl
+                          : TextDirection.ltr,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      line.translation,
+                      textDirection: queue.from == "fa"
+                          ? TextDirection.ltr
+                          : TextDirection.rtl,
+                      style: Theme.of(context).textTheme.headlineSmall,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      );
+    }
+    return ExpansionTile(
+      title: Text(l.conversationLecture),
+      leading: const Icon(Icons.closed_caption_outlined),
+      children: [
+        if (!subtitles.isEmpty) ...[
+          Text(l.lectureSave),
+          Wrap(
+            children: [
+              for (final format in ["srt", "vtt"])
+                TextButton.icon(
+                  onPressed: busy ? null : () => saveCaptions(format),
+                  icon: const Icon(Icons.save_alt),
+                  label: Text(format.toUpperCase()),
+                ),
+            ],
+          ),
+        ],
+        if (!local)
+          SwitchListTile(
+            title: Text(l.lectureDrafts),
+            subtitle: Text(l.lectureDraftsHelp),
+            value: onlineDrafts,
+            onChanged: busy ? null : (v) => setState(() => onlineDrafts = v),
+          ),
+        SwitchListTile(
+          title: Text(l.lecturePlayback),
+          subtitle: Text(
+            playback ? l.lecturePlaybackHelp : l.conversationLectureHelp,
+          ),
+          value: playback,
+          onChanged: busy ? null : (v) => setState(() => playback = v),
+        ),
+        Text(
+          local
+              ? l.conversationLocal
+              : provider == null
+              ? l.lectureOnlinePrivacy
+              : l.conversationAIHelp,
+        ),
+        if (modelRoot != null)
+          SwitchListTile(
+            title: Text(l.lectureStream),
+            subtitle: Text(l.lectureStreamHelp),
+            value: continuous,
+            onChanged: busy ? null : (v) => setState(() => continuous = v),
+          ),
+        if (continuous && modelRoot != null)
+          for (final m in LectureModel.values)
+            ListTile(
+              title: Text(
+                m == LectureModel.fa ? l.languageNameFa : l.languageNameEn,
+              ),
+              subtitle: Text(
+                l.lectureModelInfo(
+                  "Vosk",
+                  m.version,
+                  m == LectureModel.fa ? 53 : 40,
+                  "Apache 2.0",
+                ),
+              ),
+              trailing: m.installed(modelRoot!)
+                  ? IconButton(
+                      tooltip: l.delete,
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: busy ? null : () => manageStream(m),
+                    )
+                  : TextButton(
+                      onPressed: busy ? null : () => manageStream(m),
+                      child: Text(l.conversationInstall),
+                    ),
+            )
+        else
+          Text(l.conversationLectureModel),
+        SwitchListTile(
+          title: Text(l.conversationOverlay),
+          subtitle: playback ? null : Text(l.conversationOverlayHelp),
+          value: floating,
+          onChanged: busy ? null : (v) => setState(() => floating = v),
+        ),
+        Wrap(
+          spacing: 12,
+          children: [
+            for (final lang in ["fa", "en"])
+              FilledButton.icon(
+                onPressed:
+                    busy ||
+                        (continuous
+                            ? modelRoot == null ||
+                                  !LectureModel.values
+                                      .byName(lang)
+                                      .installed(modelRoot!)
+                            : (whisper == null && !(lang == "fa" && persian)))
+                    ? null
+                    : () => beginLecture(lang),
+                icon: Icon(playback ? Icons.volume_up : Icons.mic),
+                label: Text(lang == "fa" ? l.languageNameFa : l.languageNameEn),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  bool get active => lecture != null || session.busy || playing || checking;
 
   int generation = 0;
   bool get busy => active || looping;
   final translation = ConversationTranslation();
   final books = <String, ({int id, String name})>{};
   ConversationTone tone = ConversationTone.natural;
-  String? provider;
+  String? _provider;
+  String? get provider => _provider;
+  set provider(String? value) {
+    // Consent for partial transcripts is specific to the selected service.
+    onlineDrafts = false;
+    _provider = value;
+  }
+
   bool sentToAI = false;
 
   Future<Map<String, String>> lookup(int id, List<String> candidates) async {
@@ -301,12 +841,13 @@ class _ConversationPageState extends State<ConversationPage>
     String from,
     String to, {
     required bool offline,
+    bool preview = false,
     bool reverse = false,
   }) {
     final id = generation;
     final book = books[from];
     final selected = offline ? null : provider;
-    sentToAI = false;
+    if (!preview) sentToAI = false;
     return translation.translate(
       text: text,
       from: from,
@@ -332,7 +873,7 @@ class _ConversationPageState extends State<ConversationPage>
                 throw StateError("AI configuration changed");
               }
               final config = settings.getAiProviderConfig(selected);
-              sentToAI = true;
+              if (!preview) sentToAI = true;
               return AI(
                 provider: selected,
                 model: config["model"] ?? "",
@@ -474,7 +1015,9 @@ class _ConversationPageState extends State<ConversationPage>
   @override
   void initState() {
     super.initState();
+    offlineTranslationBackend.addListener(_onBackendChanged);
     WidgetsBinding.instance.addObserver(this);
+    lectureChannel.setMethodCallHandler(lectureEvent);
     channel.setMethodCallHandler((call) async {
       if (mounted && call.method == "peer") {
         peer.currentState?.message(call.arguments as String);
@@ -492,7 +1035,7 @@ class _ConversationPageState extends State<ConversationPage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
-      if (busy) stop();
+      if (busy && !(lecture != null && (floating || playback))) stop();
       _releaseSpeech();
     }
     if (state == AppLifecycleState.resumed &&
@@ -505,6 +1048,15 @@ class _ConversationPageState extends State<ConversationPage>
 
   void cancel() {
     generation++;
+    if (lecture != null) {
+      lecture!.close();
+      decoder?.close();
+      decoder = null;
+      draftCaption = "";
+      lecture = null;
+      captions.clear();
+      unawaited(lectureChannel.invokeMethod<void>("stop"));
+    }
     download?.close(force: true);
     looping = false;
     checking = false;
@@ -517,10 +1069,14 @@ class _ConversationPageState extends State<ConversationPage>
 
   void stop() => setState(cancel);
 
+  void _onBackendChanged() => setState(() {});
+
   @override
   void dispose() {
+    offlineTranslationBackend.removeListener(_onBackendChanged);
     _releaseSpeech();
     WidgetsBinding.instance.removeObserver(this);
+    lectureChannel.setMethodCallHandler(null);
     channel.setMethodCallHandler(null);
     cancel();
     for (final field in fields.values) {
@@ -935,6 +1491,7 @@ class _ConversationPageState extends State<ConversationPage>
                                   }
                                   setState(() {
                                     history.clear();
+                                    subtitles.clear();
                                     translation.clear();
                                     translations.clear();
                                     for (final field in fields.values) {
@@ -1153,7 +1710,7 @@ class _ConversationPageState extends State<ConversationPage>
           if (busy)
             IconButton(
               tooltip: l.cancel,
-              onPressed: stop,
+              onPressed: lecture == null ? stop : finishLecture,
               icon: const Icon(Icons.stop_circle_outlined),
             ),
           IconButton(
@@ -1169,7 +1726,7 @@ class _ConversationPageState extends State<ConversationPage>
               )
             : null,
       ),
-      body: SafeArea(
+      body: conversationBody(
         child: ListView(
           padding: const EdgeInsets.all(12),
           children: [
@@ -1185,6 +1742,7 @@ class _ConversationPageState extends State<ConversationPage>
               onConnected: (v) => setState(() => connected = v),
             ),
             if ((support?.sdk ?? 0) >= 31 && modelRoot != null) models(l),
+            if ((support?.sdk ?? 0) >= 31 && lecture == null) lecturePanel(l),
             side(ConversationPair.english),
             SwitchListTile(
               title: Text(
@@ -1239,19 +1797,19 @@ class _ConversationPageState extends State<ConversationPage>
                 child: Text(l.conversationCheck),
               ),
             ],
-            if (local)
-              IgnorePointer(
-                ignoring: busy,
-                child: PackPanel(
-                  external: externalTranslator,
-                  onChanged: (value) {
-                    setState(() => externalTranslator = value);
-                    unawaited(prefs.setBool("conversationExternal", value));
-                  },
-                ),
-              ),
+            if (local) IgnorePointer(ignoring: busy, child: const PackPanel()),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget conversationBody({required Widget child}) {
+    final l = AppLocalizations.of(context)!;
+    return SafeArea(
+      child: IndexedStack(
+        index: lecture == null ? 0 : 1,
+        children: [child, if (lecture != null) lecturePanel(l)],
       ),
     );
   }
